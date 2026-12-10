@@ -152,3 +152,113 @@ def save_analysis(conn: sqlite3.Connection, question_id: int | None, model: str,
 def list_analyses(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT * FROM analyses ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
+
+
+# ==================== 任务（一键处理作业） ====================
+
+JOBS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    stage TEXT,
+    total INTEGER DEFAULT 0,
+    done INTEGER DEFAULT 0,
+    failed INTEGER DEFAULT 0,
+    context TEXT,
+    error TEXT,
+    created_at INTEGER,
+    updated_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS job_items (
+    job_id TEXT NOT NULL,
+    idx INTEGER NOT NULL,
+    qtype TEXT,
+    stem TEXT,
+    options TEXT,
+    answer TEXT,
+    reasoning TEXT,
+    confidence REAL DEFAULT 0,
+    needs_check INTEGER DEFAULT 0,
+    verify_note TEXT,
+    status TEXT DEFAULT 'pending',
+    updated_at INTEGER,
+    PRIMARY KEY (job_id, idx)
+);
+"""
+
+
+def ensure_job_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(JOBS_SCHEMA)
+    conn.commit()
+
+
+def create_job(conn: sqlite3.Connection, job_id: str, total: int, context: str = "") -> None:
+    ensure_job_tables(conn)
+    conn.execute(
+        "INSERT INTO jobs(id,status,stage,total,done,failed,context,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (job_id, "pending", "init", total, 0, 0, context, now(), now()),
+    )
+    conn.commit()
+
+
+def update_job(conn: sqlite3.Connection, job_id: str, **fields) -> None:
+    if not fields:
+        return
+    fields["updated_at"] = now()
+    cols = ", ".join("%s=?" % k for k in fields)
+    vals = list(fields.values()) + [job_id]
+    conn.execute("UPDATE jobs SET %s WHERE id=?" % cols, vals)
+    conn.commit()
+
+
+def get_job(conn: sqlite3.Connection, job_id: str) -> dict | None:
+    ensure_job_tables(conn)
+    row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_jobs(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
+    ensure_job_tables(conn)
+    rows = conn.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def upsert_job_item(conn: sqlite3.Connection, job_id: str, item: dict) -> None:
+    ensure_job_tables(conn)
+    # 兼容两种写法：引擎内部用 index/suggestion，数据库行用 idx/answer
+    index = int(item.get("index", item.get("idx", 0)) or 0)
+    qtype = item.get("type", item.get("qtype", ""))
+    stem = item.get("stem", "")
+    answer = item.get("suggestion", item.get("answer", ""))
+    conn.execute(
+        "INSERT INTO job_items(job_id,idx,qtype,stem,options,answer,reasoning,confidence,"
+        "needs_check,verify_note,status,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(job_id,idx) DO UPDATE SET qtype=excluded.qtype, stem=excluded.stem, "
+        "options=excluded.options, answer=excluded.answer, reasoning=excluded.reasoning, "
+        "confidence=excluded.confidence, needs_check=excluded.needs_check, "
+        "verify_note=excluded.verify_note, status=excluded.status, updated_at=excluded.updated_at",
+        (
+            job_id, index, qtype, stem,
+            json.dumps(item.get("options", []), ensure_ascii=False),
+            answer, item.get("reasoning", ""),
+            float(item.get("confidence", 0) or 0),
+            1 if item.get("needs_check") else 0,
+            item.get("verify_note", ""), item.get("status", "pending"), now(),
+        ),
+    )
+    conn.commit()
+
+
+def get_job_items(conn: sqlite3.Connection, job_id: str) -> list[dict]:
+    ensure_job_tables(conn)
+    rows = conn.execute("SELECT * FROM job_items WHERE job_id=? ORDER BY idx", (job_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["options"] = json.loads(d.get("options") or "[]")
+        except Exception:
+            d["options"] = []
+        out.append(d)
+    return out

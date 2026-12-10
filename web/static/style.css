@@ -159,3 +159,23 @@ pre.opt { color: #9fb0c8; }
 .conf.low { color: var(--err); }
 .conf.mid { color: var(--warn); }
 .conf.high { color: var(--ok); }
+
+/* 任务进度条 */
+.taskbar {
+  height: 12px; background: #222a36; border-radius: 999px; overflow: hidden;
+  border: 1px solid var(--line); margin-bottom: 12px;
+}
+.taskfill {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--accent), #7c5cff);
+  transition: width .3s ease;
+}
+.item textarea {
+  width: 100%; min-height: 52px; margin-top: 8px; resize: vertical;
+  background: #12161d; color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+}
+.item textarea:focus { outline: none; border-color: var(--accent); }
+.badge-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.badge-row .btn { padding: 4px 9px; font-size: 12px; }
+

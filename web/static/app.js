@@ -36,13 +36,17 @@ function switchTab(name) {
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
   const titles = {
     home: "首页", courses: "课程", assignments: "作业", questions: "题目",
-    analysis: "AI 分析", logs: "日志", settings: "设置",
+    task: "一键处理作业", analysis: "AI 分析", logs: "日志", settings: "设置",
   };
   $("#pageTitle").textContent = titles[name] || "首页";
   if (name === "logs") loadLogs();
   if (name === "questions") renderQuestions();
   if (name === "analysis") renderAnalysis();
   if (name === "settings") loadSettings();
+  if (name === "task") {
+    if (typeof loadTaskHistory === "function") loadTaskHistory();
+    if (typeof TASK !== "undefined" && TASK.id && typeof pollTask === "function") pollTask();
+  }
 }
 
 $$(".nav-item").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));

@@ -24,6 +24,7 @@ from browser.browser_controller import BrowserController, BrowserError
 from chaoxing.adapter import ChaoxingAdapter
 from config.settings import load_settings, public_settings, save_settings
 from database import db as DB
+from task.engine import JobManager
 
 BASE = Path(__file__).resolve().parent
 app = FastAPI(title="StudyMate", version="0.1.0")
@@ -42,6 +43,7 @@ class State:
         self.last_questions: dict[str, Any] = {}
         self.last_analysis: dict[str, Any] = {}
         self.last_json_path = ""
+        self.jobs = JobManager(self.conn, self.analyzer)
 
     def reload_settings(self) -> None:
         self.settings = load_settings()
@@ -49,6 +51,7 @@ class State:
         self.adapter = ChaoxingAdapter(self.controller)
         self.client = ModelClient(self.settings)
         self.analyzer = AnswerAnalyzer(self.client)
+        self.jobs = JobManager(self.conn, self.analyzer)
 
 
 S = State()
@@ -337,6 +340,99 @@ async def api_analyses():
 @app.get("/api/logs")
 async def api_logs(limit: int = 200):
     return {"items": DB.list_logs(S.conn, limit), "adapter": S.adapter.debug[-50:]}
+
+
+# ---------- 一键处理作业（任务引擎）----------
+class TaskStartIn(BaseModel):
+    context: str = ""
+    title: str = ""
+
+
+@app.post("/api/task/start")
+async def api_task_start(t: TaskStartIn):
+    qs = S.last_questions.get("questions") or []
+    if not qs:
+        raise HTTPException(400, "还没有题目：请先打开作业详情页并点“提取当前页题目”")
+    try:
+        job_id = S.jobs.start(qs, context=t.context, title=t.title)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    log(f"任务已创建：{job_id}（{len(qs)} 题）")
+    return {"ok": True, "job_id": job_id, "total": len(qs)}
+
+
+@app.get("/api/task/history")
+async def api_task_history(limit: int = 20):
+    return {"items": S.jobs.history(limit)}
+
+
+@app.get("/api/task/{job_id}")
+async def api_task_status(job_id: str):
+    st = S.jobs.status(job_id)
+    if not st:
+        raise HTTPException(404, "任务不存在")
+    return st
+
+
+@app.post("/api/task/{job_id}/{action}")
+async def api_task_action(job_id: str, action: str):
+    try:
+        if action == "pause":
+            S.jobs.pause(job_id)
+        elif action == "resume":
+            S.jobs.resume(job_id)
+        elif action == "cancel":
+            S.jobs.cancel(job_id)
+        elif action == "confirm_all":
+            n = S.jobs.confirm_all(job_id)
+            log(f"任务 {job_id} 批量确认 {n} 题")
+            return {"ok": True, "confirmed": n}
+        else:
+            raise HTTPException(400, f"未知操作 {action}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    log(f"任务 {job_id}：{action}")
+    return {"ok": True, "action": action}
+
+
+class ItemUpdateIn(BaseModel):
+    index: int
+    answer: str | None = None
+    status: str | None = None
+
+
+@app.post("/api/task/{job_id}/item")
+async def api_task_item(job_id: str, body: ItemUpdateIn):
+    try:
+        item = S.jobs.update_item(job_id, body.index, body.answer, body.status)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    log(f"任务 {job_id}：更新第 {body.index} 题答案")
+    return {"ok": True, "item": item}
+
+
+class RetryIn(BaseModel):
+    index: int
+
+
+@app.post("/api/task/{job_id}/retry")
+async def api_task_retry(job_id: str, body: RetryIn):
+    try:
+        item = await S.jobs.retry_item(job_id, body.index)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    log(f"任务 {job_id}：重新分析第 {body.index} 题")
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/answer_check")
+async def api_answer_check(job_id: str):
+    from ai.answer_check import summarize
+    items = DB.get_job_items(S.conn, job_id)
+    payload = [{"index": i["idx"], "type": i["qtype"], "stem": i["stem"],
+                "options": i["options"], "suggestion": i["answer"],
+                "confidence": i["confidence"]} for i in items]
+    return summarize(payload)
 
 
 # ---------- 设置 ----------

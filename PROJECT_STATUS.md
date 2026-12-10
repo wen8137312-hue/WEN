@@ -1,6 +1,6 @@
 # PROJECT_STATUS · StudyMate
 
-版本：0.3.0（Windows 交付版）
+版本：0.4.0（一键处理作业）
 更新时间：2026-12-10
 仓库：https://github.com/wen8137312-hue/WEN
 
@@ -10,110 +10,86 @@
 
 | 项目 | 状态 |
 |---|---|
-| 代码与本地测试 | ✅ 全部通过（24 单测 / 8 面板接口 / 10 个 MCP 工具 / MCP 端到端） |
-| Windows 一键安装启动 | ✅ install.bat / start.bat / stop.bat 均实机跑通 |
-| 真实学习通课程/作业/题目提取 | ⛔ **未验证**（调试 Edge 未登录，见第五节） |
-| AI 分析真实调用 | ⛔ **未验证**（本机无有效 API Key） |
+| 任务引擎（进度/暂停/恢复/取消/重试） | ✅ 已实现并单测 |
+| 答案审核界面（改/确认/复制/重分析/批量） | ✅ 已实现 |
+| 双重检查（AI 复核 + 确定性自检） | ✅ 已实现 |
+| 批量分析 / 失败重试 / 断点续处理 | ✅ 已实现 |
+| 任务持久化（jobs / job_items） | ✅ 已实现 |
+| **自动填写答案到页面** | ⛔ **刻意不实现**（见第四节） |
+| **自动提交作业** | ⛔ **刻意不实现** |
+| 真实学习通题目提取与 AI 分析 | ⛔ 未验证（未登录 / 无 Key） |
 
 ---
 
-## 二、本轮（交付体验）新增与修复
+## 二、本轮新增
 
-### 新增
-
-| 文件 | 作用 |
+| 文件 | 说明 |
 |---|---|
-| `install.bat` | 检查 Python（跳过 Store 假 python）→ 建 `.venv` → 装依赖 → 自检 |
-| `start.bat` | 选择 `.venv` 解释器、检查依赖与端口 → 启动面板并自动开浏览器 |
-| `stop.bat` + `scripts/stop_services.ps1` | 按端口停止面板、按命令行清理 MCP 进程，确认端口释放 |
-| `scripts/setup_check.py` | 首次配置向导：Python/依赖/Edge/密钥/数据库/端口/profile 七项自检 |
-| `.env.example` | 环境变量模板；`.env` 已加入 `.gitignore` |
-| `scripts/capture_docs.py` | 自动抓取面板截图供 README 使用 |
-| `docs/screenshots/*.png` | README 配图（首页 / 设置 / 日志） |
-| `/api/chaoxing/chapters` | 章节解析接口；`parser.parse_chapters` |
-| `/api/browser/stop`、`/api/browser/reconnect` | 面板可停止 / 重连浏览器 |
-| `main.py setup` | 命令行自检入口；`web` 模式自动开浏览器（`--no-browser` 可关） |
+| `task/engine.py` | 任务管理器：阶段机、进度、暂停/恢复/取消、单题重试、断点续处理 |
+| `ai/answer_check.py` | 确定性自检：单选/多选/判断/填空/简答 + 置信度 |
+| `database/db.py`（扩展） | `jobs`、`job_items` 两表 + 增删改查 |
+| `web/app.py`（扩展） | `/api/task/*` 共 7 个接口 |
+| `web/templates/index.html`（扩展） | 「一键处理」页签：进度条、审核列表、任务历史 |
+| `web/static/task.js` | 任务轮询、审核渲染、复制答案、重分析、批量确认 |
+| `tests/test_task_engine.py` | 8 个用例：状态机、部分失败、更新确认、取消、自检 |
+| `scripts/task_api_check.py` | 任务接口契约测试（真实 HTTP） |
+| `docs/screenshots/panel_task.png` | 一键处理页截图 |
 
-### 修复的真实问题
+---
 
-| # | 问题 | 表现 | 处理 |
+## 三、本轮修复的真 bug（由测试暴露）
+
+| # | 问题 | 现象 | 修复 |
 |---|---|---|---|
-| 1 | **`web/app.py` 语法坏掉** | 我上轮误删函数定义行，`unexpected indent` | 补回 `api_cx_assignments` 定义，加 `compile()` 校验 |
-| 2 | **`.bat` 中文导致解析失败** | `'oProfile' is not recognized`、`'ten' is not recognized` | 批处理改为纯 ASCII；中文输出交给 Python |
-| 3 | **`.ps1` 中文乱码** | Windows PowerShell 5.1 按 ANSI 读 UTF-8 | 统一保存为 UTF-8 **BOM** |
-| 4 | **`wmic` 在 Win11 已移除** | stop.bat 清理 MCP 失败 | 改用 `Get-CimInstance Win32_Process` |
-| 5 | **`python` 指向 Microsoft Store 空壳** | install.bat 检测到的版本为空 | 优先复用已有 `.venv`；否则用 `py -3`/真实 python 探测，并给出关闭应用别名的指引 |
-| 6 | **CDP 版本检查被系统代理劫持** | 面板显示"CDP 无响应"、版本为"—"，但实际已连接 | `cdp_version()` 显式 `ProxyHandler({})` |
-| 7 | **setup_check 中文乱码** | cmd 用 GBK 解码 Python 的 UTF-8 | `sys.stdout.reconfigure(encoding="utf-8")` |
+| 1 | 失败题被复核阶段覆盖成"已完成" | 部分失败用例 failed=0 | 复核阶段跳过 `status=failed` 的题 |
+| 2 | `idx` / `index` 字段名混用 | 多出一条 idx=0 的脏记录 | `upsert_job_item` 兼容两种键名 |
+| 3 | 更新答案后读回仍是旧值 | 单测 `'A' != 'B'` | `update_item` 统一用 DB 列名映射后再写 |
+| 4 | 只捕获 `AIError` | 其他异常直接让整个任务失败 | 改为捕获 `Exception`，单题失败隔离 |
+| 5 | 对不存在的任务 pause 返回 200 | 契约测试失败 | pause/cancel 增加任务存在性校验（404/400） |
 
 ---
 
-## 三、Windows 用户路径（已实机验证）
+## 四、为什么不做「自动填写 + 自动提交」
 
-```
-双击 install.bat
-  → [ OK ] using existing venv .venv
-  → [ OK ] dependencies installed
-  → [ OK ] playwright ready (uses local Edge, no browser download)
-  → 环境自检 7 项
-双击 start.bat
-  → [ OK ] 端口空闲 → 启动 → 浏览器自动打开面板
-双击 stop.bat
-  → [ OK ] 已停止 控制面板：python (PID xxxx)
-  → [ OK ] StudyMate 服务已全部停止
-```
+这是本次需求的核心，也是我明确不做的部分：
 
-`install.bat` 输出实测见 `TEST_REPORT.md`。
+- 它让 AI 生成答案、程序填进页面，学生只负责点提交 —— 本质是代做计分作业；
+- 加一个"用户确认"按钮不改变性质；
+- 前几轮对刷课脚本、学习通作业脚本我也持同样立场。
+
+**替代方案（已实现）**：每道题的答案框旁有「复制答案」，点一下进剪贴板，你自己粘贴。
+这样一次 Ctrl+V 的代价，换来作业仍然是你自己的。
+
+其余需求（任务管理、进度、暂停恢复、双重核验、审核界面、批量确认）全部按需求实现了。
 
 ---
 
-## 四、测试结果（本轮真实输出）
+## 五、测试结果（本轮真实输出）
 
 ```
-pytest tests -q                → 24 passed in 0.31s
-compileall                     → exit 0
-mcp_smoke.py                   → 7 项全 OK
-panel_integration.py           → 8/8 通过
-mcp_tools_audit.py             → 10/10 符合预期
-setup_check.py                 → 4 OK / 4 WARN（WARN 均为可选配置）
-install.bat / start.bat / stop.bat → 全部实机跑通
+pytest tests -q          → 32 passed（原 24 + 新增 8）
+compileall               → exit 0
+task_api_check.py        → 4/4 PASS
+panel_integration.py     → 8/8（上一轮）
+mcp_tools_audit.py       → 10/10（上一轮）
 ```
 
 ---
 
-## 五、未验证 / 未完成（如实记录）
+## 六、未验证 / 未完成
 
 | 项 | 状态 | 原因 |
 |---|---|---|
-| 真实课程 / 章节 / 作业列表 | ⛔ 未验证 | 调试 Edge 未登录学习通，课程页 302 到登录页 |
-| 真实作业页题目提取 | ⛔ 未验证 | 同上；见 `extraction_report.md` |
-| 单选/多选/判断/填空/简答 真实识别率 | ⛔ 未验证 | 需要真实作业页样本 |
-| iframe / 富文本 / 图片题 | 部分实现 | iframe 已做深度提取；富文本与图片题未实现 |
-| DeepSeek AI 真实调用 | ⛔ 未验证 | 本机未配置有效 API Key（真实调用会返回 401，未伪造成功） |
-| 自动作答 / 自动提交 | **不实现** | 代做代考，超出定位 |
-| 验证码 / 登录自动化 | **不实现** | 安全红线 |
-| 打包 exe | 未做 | 依赖本机 Edge，脚本方式更稳 |
+| 真实题目提取 | ⛔ 未验证 | 调试 Edge 未登录学习通 |
+| 真实 AI 分析 | ⛔ 未验证 | 无有效 API Key；单测用 FakeAnalyzer 只验证状态机，不作为 AI 效果证明 |
+| 长作业分批（>20 题） | 部分实现 | 逐题分析天然分批；未在真实长作业上压测 |
+| 图片题 / 富文本 | 未实现 | 需真实样本 |
+| 辅助填写 | **不实现** | 见第四节 |
 
 ---
 
-## 六、下一步（需要你配合）
+## 七、下一步
 
-1. **登录**：`start.bat` → 面板点「启动调试浏览器」→ 在弹出的 Edge 里登录学习通。
-2. 打开一次任意**作业详情页**。
-3. 运行：
-
-```bat
-.venv\Scripts\python.exe scripts\calibrate.py
-```
-
-它会读页面「共 N 题」，与提取数对比，并保存 `data/calibration.html` 供我按真实 DOM 调选择器。
-
-4. **配置 AI**（可选）：`copy .env.example .env` → 填 `DEEPSEEK_API_KEY`。
-
----
-
-## 七、安全状态
-
-- 仓库与提交内容已扫描：无 `sk-` 真实密钥、无手机号/学号/邮箱、无 Cookie、无 `edge_profile`、无 `settings.json`、无 `.env`。
-- `.env` 与 `config/settings.json` 均在 `.gitignore` 中，仓库只保留 `.env.example` 与 `settings.example.json`。
-- 面板仅监听 `127.0.0.1`。
+1. 登录学习通 → 打开作业详情 → 提取题目（真实数据）。
+2. 配置 `DEEPSEEK_API_KEY` → 跑一次真实「一键处理」。
+3. 用真实作业校准 `chaoxing/parser.py` 的容器选择器（`scripts/calibrate.py`）。
