@@ -96,6 +96,10 @@
           <button id="btnGoto" class="btn">跳转</button>
         </div>
         <div class="row" style="margin-top:10px">
+          <button id="btnQuick" class="btn primary">一键处理整份作业</button>
+          <span class="tiny">在当前打开的作业页上执行：读取 → 分析 → 核验 → 整理（不填写、不提交）</span>
+        </div>
+        <div class="row" style="margin-top:10px">
           <button id="btnCxState" class="btn ghost">识别当前学习通页面</button>
           <button id="btnCxCourses" class="btn ghost">抓取课程列表</button>
           <button id="btnCxAssignments" class="btn ghost">抓取作业列表</button>
@@ -201,6 +205,19 @@
 
         <div id="reviewList" class="list"></div>
       </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>答案总表</h2>
+          <div class="row">
+            <button id="btnReportPreview" class="btn small ghost">生成总表</button>
+            <button id="btnExportTxt" class="btn small ghost">导出 TXT</button>
+            <button id="btnExportMd" class="btn small ghost">导出 Markdown</button>
+            <button id="btnExportCsv" class="btn small ghost">导出 CSV</button>
+          </div>
+        </div>
+        <pre id="reportBox" class="out" style="max-height:220px">生成后可在此预览；导出会下载文件。</pre>
+      </div>
+
       <div class="card">
         <h2>任务历史</h2>
         <div id="historyJobs" class="list"></div>

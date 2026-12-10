@@ -280,6 +280,51 @@ document.addEventListener("DOMContentLoaded", () => {
       copyBatch("bytype", t);
     };
   }
+
+  /* 一键处理整份作业 */
+  const bQuick = $("#btnQuick");
+  if (bQuick) {
+    bQuick.onclick = async () => {
+      if (!confirm("将在当前打开的作业页上执行：读取题目 → AI 分析 → 二次核验 → 整理答案。\n不会填写、不会提交。继续？")) return;
+      bQuick.disabled = true;
+      bQuick.textContent = "处理中…";
+      try {
+        const r = await api("/api/task/quick", {
+          method: "POST",
+          body: JSON.stringify({ mode: (typeof CURRENT_MODE !== "undefined" ? CURRENT_MODE : "assist") }),
+        });
+        TASK.id = r.job_id;
+        if (!TASK.timer) TASK.timer = setInterval(pollTask, 1500);
+        pollTask();
+        if (typeof switchTab === "function") switchTab("task");
+      } catch (e) {
+        alert("一键处理失败：" + e.message);
+      }
+      bQuick.disabled = false;
+      bQuick.textContent = "一键处理整份作业";
+    };
+  }
+
+  /* 答案总表 */
+  const bPrev = $("#btnReportPreview");
+  if (bPrev) {
+    bPrev.onclick = async () => {
+      if (!TASK.id) return alert("还没有任务");
+      try {
+        const r = await api(`/api/task/${TASK.id}/report_preview?detail=false`);
+        $("#reportBox").textContent = r.text;
+      } catch (e) { alert("生成失败：" + e.message); }
+    };
+    const dl = (fmt, detail) => {
+      if (!TASK.id) return alert("还没有任务");
+      const q = new URLSearchParams({ format: fmt, detail: String(detail) });
+      window.open(`/api/task/${TASK.id}/report?${q.toString()}`, "_blank");
+    };
+    $("#btnExportTxt").onclick = () => dl("txt", false);
+    $("#btnExportMd").onclick = () => dl("md", true);
+    $("#btnExportCsv").onclick = () => dl("csv", false);
+  }
+
   loadTaskHistory();
 });
 

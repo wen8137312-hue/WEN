@@ -1,6 +1,6 @@
 # PROJECT_STATUS · StudyMate
 
-版本：0.5.0（双模式）
+版本：0.6.0（极速辅助：一键处理整份作业 + 答案总表 + 资料分类）
 更新时间：2026-12-10
 仓库：https://github.com/wen8137312-hue/WEN
 
@@ -10,16 +10,15 @@
 
 | 项目 | 状态 |
 |---|---|
-| 模式 A 正式作业辅助 | ✅ 已实现（读取/分析/核验/审核/复制/定位） |
-| 模式 B 练习题全自动 | ✅ 已实现（自动填写/核对/评分），**学习通域名硬拦截** |
-| 双模式入口与闸门 | ✅ 已实现（真实浏览器验证，403 拦截实测） |
-| 任务引擎（进度/暂停/恢复/取消/重试/断点） | ✅ 已实现 |
-| 课程资料检索（PDF/DOCX/PPTX） | ✅ 已实现 |
-| 错题本 | ✅ 已实现 |
-| 智能复制（单题/已确认/按题型） | ✅ 已实现 |
+| 一键处理整份作业（读页面→提取→分析→核验→整理） | ✅ 已实现（`/api/task/quick`） |
+| 答案总表（极简 + 详细） | ✅ 已实现（`task/report.py`） |
+| 导出 TXT / Markdown / CSV | ✅ 已实现并实测下载 |
+| 智能复制（单题/已确认/按题型/带解析） | ✅ 已实现 |
 | 页面定位高亮（只读） | ✅ 已实现 |
-| 真实学习通题目提取 | ⛔ 未验证（未登录） |
-| 真实 AI 分析 | ⛔ 未验证（无 API Key） |
+| 任务引擎（进度/暂停/恢复/取消/重试/断点/历史） | ✅ 已实现 |
+| 课程资料分类 + 同课程加权 + 来源标注 | ✅ 已实现 |
+| 双模式与学习通硬拦截 | ✅ 已实现（含 iframe 防绕过） |
+| 真实学习通题目提取 / 真实 AI 分析 | ⛔ 未验证（未登录 / 无 Key） |
 
 ---
 
@@ -27,59 +26,57 @@
 
 | 文件 | 说明 |
 |---|---|
-| `practice/guard.py` | 模式 B 闸门：chaoxing 全子域硬拦截、localhost/白名单放行、fail-closed |
-| `practice/page.py` | 本地练习页（5 种题型 + 答案键 + 读取作答 JS） |
-| `practice/filler.py` | 自动填写 + 回读 + 与答案键比对评分 |
-| `materials/store.py` | PDF/DOCX/PPTX/TXT/MD 抽取、分块、bigram 检索、上下文拼装 |
-| `task/export.py` | 单题/批量/按题型导出、防错 precheck、题型统计 |
-| `chaoxing/locate.py` | 页面定位高亮（只改 CSS，不写不点） |
-| `/practice`、`/api/mode`、`/api/practice/fill` | 模式 B 接口 |
-| `/api/materials/*`、`/api/task/{id}/export\|precheck\|summary`、`/api/mistakes/*`、`/api/locate` | 新增业务接口 |
-| `web/static/mode.js`、`materials.js` | 双模式入口、资料库、错题本前端 |
-| `tests/test_practice_guard.py`、`test_practice_fill.py`、`test_materials.py`、`test_export.py` | 新增 32 个用例 |
+| `task/report.py` | 极简清单、详细 Markdown、CSV，`build()` 统一出口 |
+| `web/app.py` | `/api/task/{id}/report`（下载）、`/report_preview`（预览）、`/api/task/quick`（一键整份） |
+| `practice/guard.py` | 新增 `check_frames` / `check_target_deep`：任一 iframe 命中学习通即拒绝 |
+| `practice/filler.py` | 填写前改用 `check_target_deep`，收集全部 frame URL |
+| `database/db.py` | `materials.course` 列（自动 ALTER），读函数带课程 |
+| `materials/store.py` | `search/build_context` 支持课程加权（×1.5）与来源标注 |
+| `web/templates/index.html` | 首页「一键处理整份作业」按钮、任务页「答案总表」卡片 |
+| `web/static/task.js` | 总表预览/导出、一键处理交互 |
+| `tests/test_report.py` | 12 个用例：总表、导出、iframe 拦截、课程加权 |
 
 ---
 
-## 三、本轮修复的真问题
+## 三、本轮修复
 
 | # | 问题 | 现象 | 修复 |
 |---|---|---|---|
-| 1 | 短文档被丢弃 | 24 字的 `.md` 笔记导入失败 | `chunk_text` 短文档整段保留（阈值 30→8/20） |
-| 2 | `mode` 列缺失 | 旧库 `no such column: mode` | `ensure_job_tables` 自动 ALTER 补列 |
-| 3 | 中文查询参数报错 | `UnicodeEncodeError: ascii` | 验收脚本改用 `urllib.parse.quote` |
-| 4 | 同步 Playwright 内调 `asyncio.run` 冲突 | `cannot be called from a running event loop` | 测试改全异步 `async_playwright` |
-| 5 | 测试间事件循环污染 | 后续用例 `There is no current event loop` | `get_event_loop()` → `asyncio.run()` |
-| 6 | `mode` 替换误改 `resume()` | 缩进错误导致模块无法导入 | 精确定位并修正 |
+| 1 | 测试桩缺少 `frames` | `AttributeError: 'list' object ...` | 桩对象补 `frames = []`，并新增真实帧拦截用例 |
+| 2 | iframe 可绕过域名拦截 | 主页面白名单、内部 iframe 是学习通时会放行 | 增加 `check_target_deep`，任一 frame 命中即拒绝 |
+| 3 | 资料无课程维度 | 不同课程资料混在一起排序 | 增加 `course` 列与加权检索 |
 
 ---
 
 ## 四、测试结果（本轮真实输出）
 
 ```
-pytest tests -q                → 64 passed
-scripts/feature_check.py       → 13 通过 / 0 失败（任务数据 SIMULATED）
-scripts/mode_b_e2e.py          → 6 通过 / 0 失败（真实浏览器 + 真实练习页）
+pytest tests -q                → 74 passed
+scripts/feature_check.py       → 13 通过 / 0 失败
+scripts/mode_b_e2e.py          → 6 通过 / 0 失败（真实浏览器 + 本地练习页）
+导出接口实测：
+  txt 200 attachment; filename="answers.txt"  （第 1 题：B …）
+  md  200 attachment; filename="answers.md"   （# 作业答案与解析 …）
+  csv 200 attachment; filename="answers.csv"  （表头 10 列）
 ```
 
-模式 B 端到端（真实浏览器）：
+模式 B 回归（帧校验加入后）：
 
 ```
-[OK] 打开本地练习页  StudyMate 本地练习页
-[OK] 模式闸门判定（本机）  gate=local
-[OK] 自动填写  written=5/5
-[OK] 自动核对与评分  score=5/5
-[OK] 读到真实页面状态  q1=B q2=AC
-[OK] 学习通页面被拒绝自动填写  HTTP=403
+[OK] 自动填写 written=5/5
+[OK] 自动核对与评分 score=5/5
+[OK] 学习通页面被拒绝自动填写 HTTP=403
 ```
 
 ---
 
-## 五、模式边界（代码级）
+## 五、安全边界（代码级）
 
-- `practice/guard.py` 中 `BLOCKED_SUFFIXES` 包含 `chaoxing.com` 及全部子域；
-- 判定顺序：先查屏蔽（拒绝）→ 再查本机（放行）→ 再查白名单 → 默认拒绝；
-- 即使把 `mooc1.chaoxing.com` 写进 `practice_allowlist` 也会被拒绝（有单测覆盖）；
-- 面板横幅在每次切换模式/刷新时显示**目标页面 + 闸门判定结果**。
+- `practice/guard.py`：`chaoxing.com` 及全部子域**无条件拒绝**，即使加入白名单；
+- `check_target_deep()`：主页面 + 所有 frame 联合校验，防 iframe 套壳；
+- 判定顺序：屏蔽 → 本机 → 白名单 → 默认拒绝（fail-closed）；
+- 模式 A 全程不写页面：复制走剪贴板，定位只改 CSS；
+- 任何模式都不自动提交。
 
 ---
 
@@ -87,16 +84,17 @@ scripts/mode_b_e2e.py          → 6 通过 / 0 失败（真实浏览器 + 真�
 
 | 项 | 状态 | 原因 |
 |---|---|---|
-| 真实学习通题目提取 | ⛔ 未验证 | 调试 Edge 未登录 |
-| 真实 AI 分析效果 | ⛔ 未验证 | 无有效 Key；单测用 FakeAnalyzer，只验证状态机 |
-| 模式 B 在其他练习站 | ⛔ 未验证 | 只在本机练习页与学习通域名（拒绝）验证过 |
-| 图片题 / 富文本 | 未实现 | 需真实样本 |
-| 自动提交 | **不实现** | 任何模式都不做 |
+| 真实学习通题目提取 | ⛔ 未验证 | 调试 Edge 未登录，且我不代登录 |
+| 真实 AI 分析 / 二轮核验效果 | ⛔ 未验证 | 无有效 API Key；单测用 FakeAnalyzer 只验证状态机 |
+| 题型识别真实准确率 | ⛔ 未验证 | 无真实作业页样本 |
+| 图片题 / 富文本题目 | 未实现 | 需真实样本 |
+| 资料页码级引用 | 部分实现 | 目前引用到文件名 + 课程 + 片段，未做页码定位 |
 
 ---
 
-## 七、下一步
+## 七、下一步（需要你配合）
 
-1. 登录学习通 → 打开作业详情 → 提取真实题目（校准 `parser.py`）。
-2. 配置 `DEEPSEEK_API_KEY` → 跑真实「一键分析」。
-3. 如要在自家练习站用模式 B，把域名加入 `practice_allowlist`。
+1. `start.bat` → 启动调试浏览器 → 登录学习通 → 打开作业详情页
+2. 首页点「一键处理整份作业」
+3. 跑 `scripts/calibrate.py`，我按真实 DOM 校准 `chaoxing/parser.py`
+4. 配 `DEEPSEEK_API_KEY` 后跑真实分析，把结果发我，我校准提示词与核验规则

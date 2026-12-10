@@ -59,3 +59,28 @@ def check_target(url: str, allowlist: list[str] | None = None) -> dict:
         return {"ok": True, "host": host, "level": "allowlist", "reason": f"{host} 在用户白名单中，允许自动填写"}
     return {"ok": False, "host": host, "level": "deny",
             "reason": f"{host} 不在白名单中；如需自动填写，请在设置里把该域名加入练习白名单"}
+
+
+def check_frames(frame_urls: list[str], allowlist: list[str] | None = None) -> dict:
+    """检查页面内所有 frame：任何一个命中学习通都拒绝。
+
+    防止通过 iframe 套壳、重定向或 URL 变化绕过拦截。
+    """
+    blocked = [u for u in frame_urls if u and is_blocked(u)]
+    if blocked:
+        return {"ok": False, "level": "deny", "blocked_frames": blocked,
+                "reason": f"页面中存在学习通 frame（{len(blocked)} 个），拒绝自动填写"}
+    return {"ok": True, "level": "ok", "blocked_frames": [], "reason": "所有 frame 均非学习通域名"}
+
+
+def check_target_deep(url: str, frame_urls: list[str] | None = None,
+                      allowlist: list[str] | None = None) -> dict:
+    """主页面 + 全部 frame 的联合校验（模式 B 实际调用这个）。"""
+    base = check_target(url, allowlist)
+    if not base["ok"]:
+        return base
+    fr = check_frames(frame_urls or [], allowlist)
+    if not fr["ok"]:
+        return {**base, "ok": False, "level": "deny", "reason": fr["reason"],
+                "blocked_frames": fr["blocked_frames"]}
+    return base

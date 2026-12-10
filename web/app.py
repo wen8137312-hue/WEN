@@ -662,6 +662,63 @@ async def api_practice_fill(body: PracticeFillIn):
     return result
 
 
+@app.get("/api/task/{job_id}/report")
+async def api_task_report(job_id: str, format: str = "txt", detail: bool = False, title: str = ""):
+    """答案总表导出：txt / md / csv，可选详细版。"""
+    from task.report import build
+
+    items = DB.get_job_items(S.conn, job_id)
+    if not items:
+        raise HTTPException(404, "任务不存在或没有题目")
+    out = build(items, fmt=format, detail=detail, title=title)
+    return Response(content=out["text"].encode("utf-8"), media_type=out["mime"],
+                    headers={"Content-Disposition": f'attachment; filename="{out["filename"]}"'})
+
+
+@app.get("/api/task/{job_id}/report_preview")
+async def api_task_report_preview(job_id: str, detail: bool = False):
+    """在页面上预览答案总表（不下载）。"""
+    from task.report import build
+
+    items = DB.get_job_items(S.conn, job_id)
+    if not items:
+        raise HTTPException(404, "任务不存在或没有题目")
+    return build(items, fmt="md" if detail else "txt", detail=detail)
+
+
+# ---------- 一键处理整份作业 ----------
+class QuickIn(BaseModel):
+    assignment_href: str = ""
+    course: str = ""
+    title: str = ""
+    mode: str = "assist"
+
+
+@app.post("/api/task/quick")
+async def api_task_quick(q: QuickIn):
+    """一键处理整份作业：打开作业页 → 提取题目 → 启动分析任务。
+
+    只做读取与整理，不填写、不提交。
+    """
+    try:
+        if q.assignment_href:
+            await S.adapter.open_assignment(q.assignment_href)
+        payload = await S.adapter.extract_questions()
+        qs = payload.get("questions") or []
+        if not qs:
+            raise HTTPException(400, f"没有提取到题目（页面类型 {payload.get('page_kind')}）；"
+                                     "请先手动打开作业详情页并确认已登录")
+        S.last_questions = payload
+        S.adapter.save_json(payload)
+        job_id = S.jobs.start(qs, context=q.course or q.title, title=q.title, mode=q.mode)
+        log(f"一键处理整份作业：{len(qs)} 题，job={job_id}")
+        return {"ok": True, "job_id": job_id, "total": len(qs),
+                "expected": payload.get("expected"), "match": payload.get("match"),
+                "page_kind": payload.get("page_kind")}
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
 # ---------- 设置 ----------
 class SettingsIn(BaseModel):
     ai_base_url: str | None = None

@@ -93,7 +93,14 @@ async def fill_and_check(controller, items: list[dict], allowlist: list[str] | N
     page = await controller.page()
     url = page.url
 
-    gate = guard.check_target(url, allowlist)
+    # 主页面 + 所有 iframe 联合校验：防止 iframe 套壳/重定向绕过
+    frame_urls = []
+    for fr in page.frames:
+        try:
+            frame_urls.append(fr.url)
+        except Exception:
+            continue
+    gate = guard.check_target_deep(url, frame_urls, allowlist)
     if not gate["ok"]:
         raise PermissionError(gate["reason"])
 

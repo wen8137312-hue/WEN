@@ -278,6 +278,7 @@ MATERIALS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS materials (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
+    course TEXT DEFAULT '',
     path TEXT,
     chars INTEGER DEFAULT 0,
     chunks TEXT,
@@ -301,16 +302,23 @@ CREATE TABLE IF NOT EXISTS mistakes (
 
 def ensure_extra_tables(conn: sqlite3.Connection) -> None:
     conn.executescript(MATERIALS_SCHEMA)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(materials)").fetchall()]
+    if "course" not in cols:
+        try:
+            conn.execute("ALTER TABLE materials ADD COLUMN course TEXT DEFAULT ''")
+        except Exception:
+            pass
     conn.commit()
 
 
-def add_material(conn: sqlite3.Connection, name: str, path: str, chunks: list[str]) -> int:
+def add_material(conn: sqlite3.Connection, name: str, path: str, chunks: list[str],
+                 course: str = "") -> int:
     ensure_extra_tables(conn)
     conn.execute(
-        "INSERT INTO materials(name,path,chars,chunks,created_at) VALUES(?,?,?,?,?) "
-        "ON CONFLICT(name,path) DO UPDATE SET chars=excluded.chars, chunks=excluded.chunks, "
-        "created_at=excluded.created_at",
-        (name, path, sum(len(c) for c in chunks), json.dumps(chunks, ensure_ascii=False), now()),
+        "INSERT INTO materials(name,path,course,chars,chunks,created_at) VALUES(?,?,?,?,?,?) "
+        "ON CONFLICT(name,path) DO UPDATE SET course=excluded.course, chars=excluded.chars, "
+        "chunks=excluded.chunks, created_at=excluded.created_at",
+        (name, path, course, sum(len(c) for c in chunks), json.dumps(chunks, ensure_ascii=False), now()),
     )
     conn.commit()
     row = conn.execute("SELECT id FROM materials WHERE name=? AND path=?", (name, path)).fetchone()
@@ -320,7 +328,7 @@ def add_material(conn: sqlite3.Connection, name: str, path: str, chunks: list[st
 def list_materials(conn: sqlite3.Connection) -> list[dict]:
     ensure_extra_tables(conn)
     rows = conn.execute(
-        "SELECT id,name,path,chars,created_at FROM materials ORDER BY id DESC").fetchall()
+        "SELECT id,name,path,course,chars,created_at FROM materials ORDER BY id DESC").fetchall()
     return [dict(r) for r in rows]
 
 
@@ -328,13 +336,13 @@ def all_material_chunks(conn: sqlite3.Connection) -> list[dict]:
     """返回 [{source, text}]，供检索使用。"""
     ensure_extra_tables(conn)
     out: list[dict] = []
-    for row in conn.execute("SELECT name, chunks FROM materials").fetchall():
+    for row in conn.execute("SELECT name, course, chunks FROM materials").fetchall():
         try:
             chunks = json.loads(row["chunks"] or "[]")
         except Exception:
             chunks = []
         for c in chunks:
-            out.append({"source": row["name"], "text": c})
+            out.append({"source": row["name"], "course": row["course"] or "", "text": c})
     return out
 
 

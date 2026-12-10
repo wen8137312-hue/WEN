@@ -110,27 +110,38 @@ def score(query_tokens: set[str], chunk: str) -> float:
     return hit / (len(query_tokens) ** 0.5) if hit else 0.0
 
 
-def search(chunks: list[dict[str, Any]], query: str, top_k: int = 4) -> list[dict[str, Any]]:
-    """chunks: [{source, text}]；返回按分数排序的前 top_k 条（带 score）。"""
+def search(chunks: list[dict[str, Any]], query: str, top_k: int = 4,
+           course: str = "") -> list[dict[str, Any]]:
+    """chunks: [{source, text, course}]；返回按分数排序的前 top_k 条。
+
+    指定 course 时，同课程资料加权（x1.5），但不是硬过滤——
+    其他课程的资料仍可能相关，只是排在后面。
+    """
     qt = tokenize(query)
     scored = []
     for c in chunks:
         s = score(qt, c.get("text", ""))
-        if s > 0:
-            scored.append({"source": c.get("source", ""), "text": c.get("text", ""), "score": round(s, 3)})
+        if s <= 0:
+            continue
+        if course and c.get("course") == course:
+            s *= 1.5
+        scored.append({"source": c.get("source", ""), "course": c.get("course", ""),
+                       "text": c.get("text", ""), "score": round(s, 3)})
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored[:top_k]
 
 
-def build_context(materials: list[dict], query: str, top_k: int = 4, max_chars: int = 2400) -> str:
-    """把检索结果拼成给模型的参考资料文本（带来源标注）。"""
-    hits = search(materials, query, top_k)
+def build_context(materials: list[dict], query: str, top_k: int = 4, max_chars: int = 2400,
+                  course: str = "") -> str:
+    """把检索结果拼成给模型的参考资料文本（带来源与课程标注）。"""
+    hits = search(materials, query, top_k, course=course)
     if not hits:
         return ""
     lines = ["以下是课程资料中的相关片段（仅供参考，引用时请写明来源）："]
     used = 0
     for h in hits:
-        block = f"[{h['source']}] {h['text']}"
+        tag = h["source"] + (f" · {h['course']}" if h.get("course") else "")
+        block = f"[{tag}] {h['text']}"
         if used + len(block) > max_chars:
             break
         lines.append(block)

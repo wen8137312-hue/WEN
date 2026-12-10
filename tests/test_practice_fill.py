@@ -94,6 +94,7 @@ def test_fill_and_grade_on_real_page(local_page_url):
 def test_blocked_on_chaoxing_url():
     class _P:
         url = "https://mooc1.chaoxing.com/work/doHomeWorkNew"
+        frames = []
 
     shim = _Shim(_P())
 
