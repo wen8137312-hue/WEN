@@ -1,0 +1,332 @@
+"""本地控制面板：FastAPI 服务 + 单页前端。
+
+启动：python main.py web
+"""
+from __future__ import annotations
+
+import base64
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+
+from ai.answer_analyzer import AnswerAnalyzer
+from ai.model_client import AIError, ModelClient
+from browser import edge_manager
+from browser.browser_controller import BrowserController, BrowserError
+from chaoxing.adapter import ChaoxingAdapter
+from config.settings import load_settings, public_settings, save_settings
+from database import db as DB
+
+BASE = Path(__file__).resolve().parent
+app = FastAPI(title="StudyMate", version="0.1.0")
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+templates = Jinja2Templates(directory=str(BASE / "templates"))
+
+
+class State:
+    def __init__(self) -> None:
+        self.settings = load_settings()
+        self.controller = BrowserController(self.settings.cdp_url)
+        self.adapter = ChaoxingAdapter(self.controller)
+        self.client = ModelClient(self.settings)
+        self.analyzer = AnswerAnalyzer(self.client)
+        self.conn: sqlite3.Connection = DB.connect()
+        self.last_questions: dict[str, Any] = {}
+        self.last_analysis: dict[str, Any] = {}
+        self.last_json_path = ""
+
+    def reload_settings(self) -> None:
+        self.settings = load_settings()
+        self.controller = BrowserController(self.settings.cdp_url)
+        self.adapter = ChaoxingAdapter(self.controller)
+        self.client = ModelClient(self.settings)
+        self.analyzer = AnswerAnalyzer(self.client)
+
+
+S = State()
+
+
+def log(msg: str, level: str = "info") -> None:
+    DB.log(S.conn, msg, level)
+
+
+# ---------- 页面 ----------
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    return templates.TemplateResponse("index.html", {"request": request})
+
+
+# ---------- 状态 ----------
+@app.get("/api/status")
+async def api_status():
+    st = edge_manager.status(9222, S.settings.edge_user_data_dir)
+    connected = await S.controller.connected()
+    page = None
+    tabs = []
+    if connected:
+        try:
+            p = await S.controller.page()
+            page = {"url": p.url, "title": await p.title()}
+            tabs = await S.controller.tabs()
+        except Exception:
+            pass
+    return {
+        "edge": st,
+        "browser_connected": connected,
+        "page": page,
+        "tabs": tabs,
+        "settings": public_settings(S.settings),
+        "questions_loaded": len(S.last_questions.get("questions", [])),
+        "analysis_loaded": len(S.last_analysis.get("items", [])),
+    }
+
+
+@app.post("/api/browser/launch")
+async def api_launch():
+    r = edge_manager.launch_debug_edge(S.settings.edge_user_data_dir, 9222, S.settings.start_url)
+    log(f"启动调试 Edge：{r}")
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error", "启动失败"))
+    return r
+
+
+@app.post("/api/browser/connect")
+async def api_connect():
+    try:
+        await S.controller.connect()
+        p = await S.controller.page()
+        log(f"已连接浏览器：{p.url}")
+        return {"ok": True, "url": p.url, "title": await p.title(), "tabs": await S.controller.tabs()}
+    except BrowserError as e:
+        log(str(e), "error")
+        raise HTTPException(400, str(e))
+
+
+class ActionIn(BaseModel):
+    type: str
+    selector: str | None = None
+    value: str | None = None
+    url: str | None = None
+    dy: int = 800
+
+
+@app.post("/api/action")
+async def api_action(a: ActionIn):
+    try:
+        if a.type == "goto":
+            if not a.url:
+                raise HTTPException(400, "缺少 url")
+            r = await S.controller.goto(a.url)
+            log(f"跳转 {a.url}")
+            return r
+        if a.type == "click":
+            if not a.selector:
+                raise HTTPException(400, "缺少 selector")
+            r = await S.controller.click(a.selector)
+            log(f"点击 {a.selector}")
+            return r
+        if a.type == "fill":
+            if not a.selector:
+                raise HTTPException(400, "缺少 selector")
+            r = await S.controller.fill(a.selector, a.value or "")
+            log(f"填写 {a.selector}")
+            return r
+        if a.type == "scroll":
+            r = await S.controller.scroll(a.dy, a.selector)
+            log(f"滚动 {a.dy}")
+            return r
+        raise HTTPException(400, f"不支持的动作 {a.type}")
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/page")
+async def api_page(max: int = 400):
+    try:
+        await S.controller.wait_ready()
+        return await S.controller.snapshot(max)
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/tabs")
+async def api_tabs():
+    try:
+        return {"tabs": await S.controller.tabs()}
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/screenshot")
+async def api_screenshot():
+    try:
+        data = await S.controller.screenshot(S.settings.screenshot_quality)
+        return Response(content=data, media_type="image/jpeg")
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/export")
+async def api_export(kind: str = "questions"):
+    """导出 JSON 文件（浏览器直接下载）。"""
+    if kind == "questions":
+        payload = S.last_questions or {"questions": [], "note": "还没有提取题目"}
+    elif kind == "analysis":
+        payload = S.last_analysis or {"items": [], "note": "还没有分析结果"}
+    else:
+        raise HTTPException(400, "kind 只能是 questions 或 analysis")
+    body = json.dumps(payload, ensure_ascii=False, indent=2)
+    name = f"studymate_{kind}_{time.strftime('%Y%m%d_%H%M%S')}.json"
+    return Response(content=body.encode("utf-8"), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/history")
+async def api_history(limit: int = 50):
+    return {"items": DB.list_analyses(S.conn, limit)}
+
+
+# ---------- 学习通 ----------
+@app.get("/api/chaoxing/state")
+async def api_cx_state():
+    try:
+        return await S.adapter.page_state()
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/chaoxing/courses")
+async def api_cx_courses(goto: bool = True):
+    try:
+        courses = await S.adapter.get_courses(goto_list=goto)
+        state = await S.adapter.page_state()
+        for c in courses:
+            DB.upsert_course(S.conn, c["title"], c.get("href", ""), c.get("teacher", ""))
+        log(f"采集课程 {len(courses)} 门")
+        return {"count": len(courses), "courses": courses,
+                "need_login": state.get("need_login", False), "hint": state.get("hint", "")}
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/chaoxing/assignments")
+async def api_cx_assignments(url: str | None = None):
+    try:
+        items = await S.adapter.get_assignments(url)
+        for it in items:
+            DB.upsert_assignment(S.conn, None, it["title"], it.get("status", ""), it.get("due", ""), it.get("href", ""))
+        log(f"采集作业 {len(items)} 条")
+        return {"count": len(items), "items": items, "url": url or ""}
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+class OpenIn(BaseModel):
+    href: str
+
+
+@app.post("/api/chaoxing/open")
+async def api_cx_open(o: OpenIn):
+    try:
+        return await S.adapter.open_assignment(o.href)
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/chaoxing/extract")
+async def api_cx_extract():
+    try:
+        payload = await S.adapter.extract_questions()
+        path = S.adapter.save_json(payload)
+        S.last_json_path = path
+        S.last_questions = payload
+        qid = None
+        if payload.get("questions"):
+            qid = DB.upsert_assignment(S.conn, None, payload.get("title") or "未命名作业",
+                                       "", "", payload.get("url", ""))
+        n = DB.save_questions(S.conn, qid, payload.get("questions", []))
+        log(f"提取题目 {n} 道，保存到 {path}")
+        return {"count": n, "payload": payload, "json_path": path,
+                "expected": payload.get("expected"), "match": payload.get("match"),
+                "debug": S.adapter.debug[-20:]}
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------- AI ----------
+class AnalyzeIn(BaseModel):
+    context: str = ""
+    verify: bool = True
+
+
+@app.post("/api/ai/analyze")
+async def api_ai_analyze(a: AnalyzeIn):
+    qs = S.last_questions.get("questions") or []
+    if not qs:
+        raise HTTPException(400, "还没有题目，请先在学习通作业页点“提取题目”")
+    try:
+        result = await S.analyzer.analyze(qs, a.context, verify=a.verify)
+    except AIError as e:
+        log(str(e), "error")
+        raise HTTPException(400, str(e))
+    S.last_analysis = result
+    for it in result["items"]:
+        DB.save_analysis(S.conn, None, result["model"], it["reasoning"], it["suggestion"],
+                         it["confidence"], it["note"])
+    log(f"AI 分析完成：{result['count']} 题，其中 {result['uncertain']} 题需人工复核")
+    return result
+
+
+@app.get("/api/questions")
+async def api_questions():
+    return {"items": DB.list_questions(S.conn), "last": S.last_questions}
+
+
+@app.get("/api/analyses")
+async def api_analyses():
+    return {"items": DB.list_analyses(S.conn), "last": S.last_analysis}
+
+
+@app.get("/api/logs")
+async def api_logs(limit: int = 200):
+    return {"items": DB.list_logs(S.conn, limit), "adapter": S.adapter.debug[-50:]}
+
+
+# ---------- 设置 ----------
+class SettingsIn(BaseModel):
+    ai_base_url: str | None = None
+    ai_model: str | None = None
+    ai_api_key: str | None = None
+    ai_temperature: float | None = None
+    cdp_url: str | None = None
+    start_url: str | None = None
+    edge_user_data_dir: str | None = None
+
+
+@app.get("/api/settings")
+async def api_settings():
+    return public_settings(S.settings)
+
+
+@app.post("/api/settings")
+async def api_settings_save(s: SettingsIn):
+    st = S.settings
+    for k, v in s.model_dump(exclude_none=True).items():
+        setattr(st, k, v)
+    save_settings(st)
+    S.reload_settings()
+    log("设置已保存并热加载")
+    return public_settings(S.settings)
+
+
+@app.get("/api/health")
+async def api_health():
+    return {"ok": True, "service": "StudyMate", "version": app.version}

@@ -1,0 +1,59 @@
+# ===== 绝不能提交：浏览器调试 profile（含 Cookie / 登录态）=====
+edge_profile/
+*/edge_profile/
+
+# ===== 运行数据与数据库 =====
+data/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# ===== 含密钥的本地配置（只提交 settings.example.json）=====
+config/settings.json
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# ===== 日志与临时文件 =====
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+*~
+
+# ===== 打包产物 / 素材 =====
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+
+# ===== 抓取的页面与截图（可能含个人信息）=====
+data/calibration.html
+data/questions_*.json
+screenshots/
+*.png
+*.jpg
+*.jpeg
+!web/static/**/*.png
+
+# ===== 系统文件 =====
+Thumbs.db
+desktop.ini
+.DS_Store

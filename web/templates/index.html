@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>StudyMate · 学习通本地助手</title>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">S</div>
+      <div>
+        <div class="brand-name">StudyMate</div>
+        <div class="brand-sub">学习通本地助手</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item active" data-tab="home">① 首页</button>
+      <button class="nav-item" data-tab="courses">② 课程</button>
+      <button class="nav-item" data-tab="assignments">③ 作业</button>
+      <button class="nav-item" data-tab="questions">④ 题目</button>
+      <button class="nav-item" data-tab="analysis">⑤ AI 分析</button>
+      <button class="nav-item" data-tab="logs">⑥ 日志</button>
+      <button class="nav-item" data-tab="settings">⑦ 设置</button>
+    </nav>
+    <div class="side-foot">
+      <div id="sideStatus" class="pill pill-gray">未连接</div>
+      <div class="tiny">最终作答与提交请本人完成</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="pageTitle">首页</h1>
+        <span id="pageUrl" class="url">—</span>
+      </div>
+      <div class="topbar-right">
+        <button id="btnLaunch" class="btn ghost">启动调试浏览器</button>
+        <button id="btnConnect" class="btn">连接浏览器</button>
+        <button id="btnRefresh" class="btn ghost">刷新</button>
+      </div>
+    </header>
+
+    <!-- 首页 -->
+    <section class="tab active" id="tab-home">
+      <div class="grid-2">
+        <div class="card">
+          <h2>连接状态</h2>
+          <div id="statusBox" class="kv"></div>
+          <div id="tipsBox" class="tips"></div>
+        </div>
+        <div class="card">
+          <h2>页面预览</h2>
+          <div class="shot-wrap">
+            <img id="shot" alt="页面截图" />
+          </div>
+          <div class="row">
+            <button id="btnShot" class="btn ghost small">刷新截图</button>
+            <span id="loginHint" class="tiny"></span>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>快捷操作</h2>
+        <div class="row">
+          <input id="gotoUrl" class="input" placeholder="输入网址，例如 https://mooc1.chaoxing.com/visit/interaction" />
+          <button id="btnGoto" class="btn">跳转</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button id="btnCxState" class="btn ghost">识别当前学习通页面</button>
+          <button id="btnCxCourses" class="btn ghost">抓取课程列表</button>
+          <button id="btnCxAssignments" class="btn ghost">抓取作业列表</button>
+          <button id="btnCxExtract" class="btn ghost">提取当前页题目</button>
+        </div>
+        <pre id="quickOut" class="out"></pre>
+      </div>
+    </section>
+
+    <!-- 课程 -->
+    <section class="tab" id="tab-courses">
+      <div class="card">
+        <div class="card-head">
+          <h2>课程列表</h2>
+          <button id="btnLoadCourses" class="btn small">重新抓取</button>
+        </div>
+        <div id="courseList" class="list"></div>
+      </div>
+    </section>
+
+    <!-- 作业 -->
+    <section class="tab" id="tab-assignments">
+      <div class="card">
+        <div class="card-head">
+          <h2>作业列表</h2>
+          <div class="row">
+            <input id="assignUrl" class="input" placeholder="作业列表页地址（可留空，用当前页）" />
+            <button id="btnLoadAssignments" class="btn small">抓取</button>
+          </div>
+        </div>
+        <table class="table" id="assignTable">
+          <thead><tr><th>作业名称</th><th>状态</th><th>截止时间</th><th>操作</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 题目 -->
+    <section class="tab" id="tab-questions">
+      <div class="card">
+        <div class="card-head">
+          <h2>题目</h2>
+          <div class="row">
+            <button id="btnExtract2" class="btn small">从当前页提取</button>
+            <button id="btnExportQ" class="btn small ghost">导出 JSON</button>
+            <button id="btnAnalyze" class="btn small primary">交给 AI 分析</button>
+          </div>
+        </div>
+        <div id="questionList" class="list"></div>
+      </div>
+    </section>
+
+    <!-- AI 分析 -->
+    <section class="tab" id="tab-analysis">
+      <div class="card">
+        <div class="card-head">
+          <h2>AI 分析结果</h2>
+          <div class="row">
+            <span id="analysisMeta" class="tiny"></span>
+            <button id="btnExportA" class="btn small ghost">导出 JSON</button>
+            <button id="btnHistory" class="btn small ghost">历史记录</button>
+          </div>
+        </div>
+        <div id="disclaimer" class="disclaimer"></div>
+        <div id="historyBox" class="list" style="margin-bottom:12px"></div>
+        <div id="analysisList" class="list"></div>
+      </div>
+    </section>
+
+    <!-- 日志 -->
+    <section class="tab" id="tab-logs">
+      <div class="card">
+        <div class="card-head">
+          <h2>运行日志</h2>
+          <button id="btnLoadLogs" class="btn small">刷新</button>
+        </div>
+        <pre id="logBox" class="out tall"></pre>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="tab" id="tab-settings">
+      <div class="card">
+        <h2>模型与浏览器设置</h2>
+        <div class="form">
+          <label>AI Base URL<input id="setBaseUrl" class="input" placeholder="https://api.deepseek.com" /></label>
+          <label>模型名称<input id="setModel" class="input" placeholder="deepseek-chat" /></label>
+          <label>API Key（建议用环境变量 DEEPSEEK_API_KEY）<input id="setKey" class="input" type="password" placeholder="留空则使用环境变量" /></label>
+          <label>温度<input id="setTemp" class="input" type="number" step="0.1" min="0" max="1" /></label>
+          <label>浏览器调试地址<input id="setCdp" class="input" placeholder="http://127.0.0.1:9222" /></label>
+          <label>默认首页<input id="setStart" class="input" placeholder="https://mooc1.chaoxing.com/" /></label>
+          <label>Edge 用户目录<input id="setProfile" class="input" /></label>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button id="btnSaveSettings" class="btn primary">保存设置</button>
+          <span id="saveMsg" class="tiny"></span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>安全说明</h2>
+        <ul class="bullets">
+          <li>不保存账号密码，登录请在浏览器里由本人完成。</li>
+          <li>不绕过验证码、不破解站点权限、不伪造提交记录。</li>
+          <li>AI 只提供学习辅助与参考思路，最终作答与提交由本人完成。</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
