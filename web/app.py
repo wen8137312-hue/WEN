@@ -43,7 +43,8 @@ class State:
         self.last_questions: dict[str, Any] = {}
         self.last_analysis: dict[str, Any] = {}
         self.last_json_path = ""
-        self.jobs = JobManager(self.conn, self.analyzer)
+        self.jobs = JobManager(self.conn, self.analyzer,
+                               materials_provider=lambda: DB.all_material_chunks(self.conn))
 
     def reload_settings(self) -> None:
         self.settings = load_settings()
@@ -51,7 +52,8 @@ class State:
         self.adapter = ChaoxingAdapter(self.controller)
         self.client = ModelClient(self.settings)
         self.analyzer = AnswerAnalyzer(self.client)
-        self.jobs = JobManager(self.conn, self.analyzer)
+        self.jobs = JobManager(self.conn, self.analyzer,
+                               materials_provider=lambda: DB.all_material_chunks(self.conn))
 
 
 S = State()
@@ -354,7 +356,7 @@ async def api_task_start(t: TaskStartIn):
     if not qs:
         raise HTTPException(400, "还没有题目：请先打开作业详情页并点“提取当前页题目”")
     try:
-        job_id = S.jobs.start(qs, context=t.context, title=t.title)
+        job_id = S.jobs.start(qs, context=t.context, title=t.title, mode=t.mode)
     except Exception as e:
         raise HTTPException(400, str(e))
     log(f"任务已创建：{job_id}（{len(qs)} 题）")
@@ -433,6 +435,231 @@ async def api_answer_check(job_id: str):
                 "options": i["options"], "suggestion": i["answer"],
                 "confidence": i["confidence"]} for i in items]
     return summarize(payload)
+
+
+# ---------- 课程资料 ----------
+class MaterialIn(BaseModel):
+    path: str
+    recursive: bool = False
+
+
+@app.post("/api/materials/import")
+async def api_material_import(m: MaterialIn):
+    from materials.store import SUPPORTED, chunk_text, extract_text
+
+    p = Path(m.path).expanduser()
+    if not p.exists():
+        raise HTTPException(400, f"路径不存在：{p}")
+    files = []
+    if p.is_dir():
+        pattern = "**/*" if m.recursive else "*"
+        files = [f for f in p.glob(pattern) if f.is_file() and f.suffix.lower() in SUPPORTED]
+    elif p.suffix.lower() in SUPPORTED:
+        files = [p]
+    else:
+        raise HTTPException(400, f"不支持的文件类型：{p.suffix}（支持 pdf/docx/pptx/txt/md）")
+
+    ok, failed = [], []
+    for f in files[:100]:
+        try:
+            text = extract_text(f)
+            chunks = chunk_text(text)
+            if not chunks:
+                failed.append({"file": f.name, "error": "没有抽取到文本（可能是扫描版 PDF，或文件内容过少）"})
+                continue
+            mid = DB.add_material(S.conn, f.name, str(f), chunks)
+            ok.append({"id": mid, "file": f.name, "chunks": len(chunks), "chars": sum(len(c) for c in chunks)})
+        except Exception as e:
+            failed.append({"file": f.name, "error": str(e)[:160]})
+    log(f"导入资料 {len(ok)} 个，失败 {len(failed)} 个")
+    return {"imported": ok, "failed": failed, "count": len(ok)}
+
+
+@app.get("/api/materials")
+async def api_materials():
+    return {"items": DB.list_materials(S.conn),
+            "chunks": len(DB.all_material_chunks(S.conn))}
+
+
+@app.delete("/api/materials/{material_id}")
+async def api_material_delete(material_id: int):
+    if not DB.delete_material(S.conn, material_id):
+        raise HTTPException(404, "资料不存在")
+    log(f"删除资料 {material_id}")
+    return {"ok": True}
+
+
+# ---------- 页面定位（只高亮，不改页面）----------
+class LocateIn(BaseModel):
+    index: int
+    job_id: str = ""
+
+
+@app.post("/api/locate")
+async def api_locate(body: LocateIn):
+    from chaoxing.locate import locate_question
+
+    stem = ""
+    if body.job_id:
+        items = DB.get_job_items(S.conn, body.job_id)
+        target = next((i for i in items if i["idx"] == body.index), None)
+        if not target:
+            raise HTTPException(404, f"任务里没有第 {body.index} 题")
+        stem = target["stem"]
+    else:
+        qs = S.last_questions.get("questions") or []
+        target = next((q for q in qs if q.get("index") == body.index), None)
+        if not target:
+            raise HTTPException(404, f"当前题目列表里没有第 {body.index} 题")
+        stem = target.get("stem", "")
+    try:
+        r = await locate_question(S.controller, stem, mark=str(body.index))
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+    log(f"定位第 {body.index} 题：{'成功' if r.get('found') else r.get('reason', '未找到')}")
+    return r
+
+
+# ---------- 智能复制 / 防错检查 ----------
+@app.get("/api/task/{job_id}/export")
+async def api_task_export(job_id: str, mode: str = "all", qtype: str = "",
+                          format: str = "plain", header: str = ""):
+    from task.export import export_items
+
+    items = DB.get_job_items(S.conn, job_id)
+    if not items:
+        raise HTTPException(404, "任务不存在或没有题目")
+    try:
+        return export_items(items, mode=mode, qtype=qtype, fmt=format, header=header)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/task/{job_id}/precheck")
+async def api_task_precheck(job_id: str, index: int):
+    from task.export import precheck
+
+    items = DB.get_job_items(S.conn, job_id)
+    target = next((i for i in items if i["idx"] == index), None)
+    if not target:
+        raise HTTPException(404, f"没有第 {index} 题")
+    return precheck(target)
+
+
+@app.get("/api/task/{job_id}/summary")
+async def api_task_summary(job_id: str):
+    from task.export import precheck, type_summary
+
+    items = DB.get_job_items(S.conn, job_id)
+    if not items:
+        raise HTTPException(404, "任务不存在或没有题目")
+    conflicts = [i["idx"] for i in items if precheck(i)["conflict"]]
+    warning = [i["idx"] for i in items if precheck(i)["warnings"]]
+    return {
+        "total": len(items),
+        "types": type_summary(items),
+        "confirmed": sum(1 for i in items if i["status"] == "confirmed"),
+        "with_answer": sum(1 for i in items if (i["answer"] or "").strip()),
+        "conflicts": conflicts,
+        "warnings": warning,
+        "healthy": len(conflicts) == 0,
+    }
+
+
+# ---------- 错题本 ----------
+class MistakeIn(BaseModel):
+    job_id: str
+    index: int
+    my_answer: str = ""
+    note: str = ""
+
+
+@app.post("/api/mistakes")
+async def api_mistake_add(m: MistakeIn):
+    items = DB.get_job_items(S.conn, m.job_id)
+    target = next((i for i in items if i["idx"] == m.index), None)
+    if not target:
+        raise HTTPException(404, f"任务里没有第 {m.index} 题")
+    mid = DB.add_mistake(S.conn, m.job_id, m.index, target["qtype"], target["stem"],
+                         m.my_answer, target["answer"], target["verify_note"] or "", m.note)
+    log(f"加入错题本：第 {m.index} 题（{target['qtype']}）")
+    return {"ok": True, "id": mid}
+
+
+@app.get("/api/mistakes")
+async def api_mistakes(limit: int = 200):
+    return {"items": DB.list_mistakes(S.conn, limit), "stats": DB.mistake_stats(S.conn)}
+
+
+@app.delete("/api/mistakes/{mistake_id}")
+async def api_mistake_delete(mistake_id: int):
+    if not DB.delete_mistake(S.conn, mistake_id):
+        raise HTTPException(404, "错题不存在")
+    return {"ok": True}
+
+
+@app.get("/api/mistakes/stats")
+async def api_mistake_stats():
+    return DB.mistake_stats(S.conn)
+
+
+# ---------- 双模式：练习题全自动（仅限白名单/本机页面）----------
+@app.get("/practice", response_class=HTMLResponse)
+async def practice_page():
+    from practice.page import build_page
+
+    return HTMLResponse(build_page())
+
+
+@app.get("/api/mode")
+async def api_mode():
+    from practice import guard
+
+    url = ""
+    connected = await S.controller.connected()
+    if connected:
+        try:
+            url = (await S.controller.page()).url
+        except Exception:
+            url = ""
+    gate = guard.check_target(url, S.settings.practice_allowlist) if url else {
+        "ok": False, "level": "deny", "host": "", "reason": "浏览器未连接"}
+    return {
+        "allowlist": S.settings.practice_allowlist,
+        "current_url": url,
+        "practice_allowed": bool(gate["ok"]),
+        "gate": gate,
+        "modes": {
+            "assist": "正式作业辅助：只读提取 + AI 分析 + 复制 + 定位，不自动填写",
+            "practice": "练习题全自动：自动填写 + 自动核对（仅限本机/白名单页面）",
+        },
+    }
+
+
+class PracticeFillIn(BaseModel):
+    job_id: str = ""
+
+
+@app.post("/api/practice/fill")
+async def api_practice_fill(body: PracticeFillIn):
+    from practice.filler import fill_and_check
+
+    if not body.job_id:
+        raise HTTPException(400, "请先创建任务（一键分析）再执行自动填写")
+    items = DB.get_job_items(S.conn, body.job_id)
+    if not items:
+        raise HTTPException(404, "任务不存在或没有题目")
+    payload = [{"index": i["idx"], "type": i["qtype"], "stem": i["stem"],
+                "answer": i["answer"] or ""} for i in items]
+    try:
+        result = await fill_and_check(S.controller, payload, S.settings.practice_allowlist)
+    except PermissionError as e:
+        log(f"自动填写被拒绝：{e}", "error")
+        raise HTTPException(403, str(e))
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+    log(f"练习题自动填写：写入 {result['written']}/{result['total']}，核对一致 {result['matched']}")
+    return result
 
 
 # ---------- 设置 ----------

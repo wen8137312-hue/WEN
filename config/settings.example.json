@@ -13,6 +13,7 @@
   "web_host": "127.0.0.1",
   "web_port": 8760,
 
+  "practice_allowlist": [],
   "max_elements": 400,
   "screenshot_quality": 70
 }

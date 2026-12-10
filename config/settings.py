@@ -63,6 +63,10 @@ class Settings:
     max_elements: int = 400
     screenshot_quality: int = 70
 
+    # 模式 B（练习题全自动）白名单：只有这些域名允许自动填写。
+    # 学习通域名在 practice/guard.py 中硬拦截，不在此列也无法放行。
+    practice_allowlist: list = field(default_factory=list)
+
     extra: dict = field(default_factory=dict)
 
 

@@ -11,7 +11,7 @@ function tabTitles() {
 
 async function startTask() {
   try {
-    const r = await api("/api/task/start", { method: "POST", body: JSON.stringify({ context: "" }) });
+    const r = await api("/api/task/start", { method: "POST", body: JSON.stringify({ context: "", mode: (typeof CURRENT_MODE !== "undefined" ? CURRENT_MODE : "assist") }) });
     TASK.id = r.job_id;
     $("#checkMeta").textContent = "";
     pollTask();
@@ -44,6 +44,7 @@ async function pollTask() {
     if (d.status === "done" || d.status === "cancelled" || d.status === "failed") {
       clearInterval(TASK.timer); TASK.timer = null;
       loadTaskHistory();
+      if (typeof refreshSummary === "function") refreshSummary();
     }
   } catch (e) {
     /* 轮询失败不打断界面 */
@@ -81,7 +82,9 @@ function renderReview(items) {
         <button class="btn small" data-save="${it.idx}">保存答案</button>
         <button class="btn small ghost" data-confirm="${it.idx}">确认这题</button>
         <button class="btn small ghost" data-copy="${it.idx}">复制答案</button>
+        <button class="btn small ghost" data-locate="${it.idx}">页面定位</button>
         <button class="btn small ghost" data-retry="${it.idx}">重新分析</button>
+        <button class="btn small ghost" data-mistake="${it.idx}">加入错题本</button>
         ${it.needs_check ? '<span class="tag warn">需人工检查</span>' : ""}
       </div>
     </div>`;
@@ -94,15 +97,13 @@ function renderReview(items) {
     b.onclick = () => saveAnswer(Number(b.dataset.confirm), "confirmed");
   });
   box.querySelectorAll("[data-copy]").forEach((b) => {
-    b.onclick = () => {
-      const idx = Number(b.dataset.copy);
-      const ta = box.querySelector(`textarea[data-answer="${idx}"]`);
-      const val = (ta && ta.value) || "";
-      navigator.clipboard.writeText(val).then(
-        () => { b.textContent = "已复制"; setTimeout(() => (b.textContent = "复制答案"), 1200); },
-        () => alert("复制失败，请手动选中文本")
-      );
-    };
+    b.onclick = () => copyOne(Number(b.dataset.copy), b);
+  });
+  box.querySelectorAll("[data-locate]").forEach((b) => {
+    b.onclick = () => locateOne(Number(b.dataset.locate), b);
+  });
+  box.querySelectorAll("[data-mistake]").forEach((b) => {
+    b.onclick = () => addMistake(Number(b.dataset.mistake), b);
   });
   box.querySelectorAll("[data-retry]").forEach((b) => {
     b.onclick = async () => {
@@ -125,6 +126,95 @@ async function saveAnswer(idx, status) {
     });
     pollTask();
   } catch (e) { alert("保存失败：" + e.message); }
+}
+
+/* ---------- 智能复制 ---------- */
+function setPasteHelper(title, text, tips) {
+  const box = $("#pasteHelper");
+  if (!box) return;
+  box.innerHTML = `
+    <div class="tiny">${esc(title)}</div>
+    <pre class="out" style="margin-top:6px;max-height:120px">${esc(text || "（空）")}</pre>
+    <div class="tiny">${esc(tips || "")}</div>`;
+}
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    setPasteHelper(label, text, "已复制到剪贴板。切到学习通页面，粘贴到对应题目即可，提交前请自己再核对一遍。");
+    return true;
+  } catch (e) {
+    setPasteHelper(label, text, "浏览器拒绝写入剪贴板：请手动选中上面的文本复制。");
+    return false;
+  }
+}
+
+async function copyOne(idx, btn) {
+  const ta = $(`#reviewList textarea[data-answer="${idx}"]`);
+  const answer = (ta ? ta.value : "").trim();
+  const item = (TASK.data?.items || []).find((i) => i.idx === idx) || {};
+  try {
+    const pre = await api(`/api/task/${TASK.id}/precheck?index=${idx}`);
+    if (!pre.ok) {
+      alert("先补全再复制：\n" + pre.blocking.join("\n"));
+      return;
+    }
+    if (pre.warnings.length) {
+      if (!confirm("这道题有以下提醒，仍要复制吗？\n\n" + pre.warnings.join("\n"))) return;
+    }
+  } catch (e) {
+    alert("检查失败：" + e.message);
+    return;
+  }
+  const qtype = item.qtype || "";
+  const text = `第${idx}题（${qtype}）：${answer}`;
+  if (await copyText(text, `第 ${idx} 题 · ${qtype}`) && btn) {
+    btn.textContent = "已复制";
+    setTimeout(() => (btn.textContent = "复制答案"), 1200);
+  }
+}
+
+async function copyBatch(mode, qtype) {
+  if (!TASK.id) return alert("还没有任务");
+  try {
+    const q = new URLSearchParams({ mode, format: "plain" });
+    if (qtype) q.set("qtype", qtype);
+    const r = await api(`/api/task/${TASK.id}/export?${q.toString()}`);
+    if (!r.count) return alert("没有可复制的内容（可能还没答案，或没有已确认的题）");
+    await copyText(r.text, `批量复制 · ${mode === "confirmed" ? "已确认" : (qtype || "全部")} · ${r.count} 题`);
+    $("#copyMeta").textContent = `已复制 ${r.count} 题${r.skipped ? `，跳过 ${r.skipped} 题（无答案）` : ""}`;
+  } catch (e) {
+    alert("复制失败：" + e.message);
+  }
+}
+
+/* ---------- 页面定位（只高亮）---------- */
+async function locateOne(idx, btn) {
+  try {
+    const r = await api("/api/locate", {
+      method: "POST", body: JSON.stringify({ index: idx, job_id: TASK.id || "" }),
+    });
+    if (!r.found) return alert("没能在页面上定位到这道题：" + (r.reason || "未知原因"));
+    if (btn) { btn.textContent = "已定位"; setTimeout(() => (btn.textContent = "页面定位"), 1500); }
+  } catch (e) {
+    alert("定位失败：" + e.message);
+  }
+}
+
+/* ---------- 错题本 ---------- */
+async function addMistake(idx) {
+  const ta = $(`#reviewList textarea[data-answer="${idx}"]`);
+  const my = prompt("这题你实际答的是什么？（可留空）", ta ? ta.value : "");
+  try {
+    await api("/api/mistakes", {
+      method: "POST",
+      body: JSON.stringify({ job_id: TASK.id, index: idx, my_answer: my || "", note: "" }),
+    });
+    if (typeof loadMistakes === "function") loadMistakes();
+    alert(`第 ${idx} 题已加入错题本`);
+  } catch (e) {
+    alert("加入失败：" + e.message);
+  }
 }
 
 async function loadTaskHistory() {
@@ -180,5 +270,30 @@ document.addEventListener("DOMContentLoaded", () => {
     const r = await api("/api/answer_check?job_id=" + TASK.id);
     $("#checkMeta").textContent = `自检：${r.total} 题，${r.issues} 题有问题`;
   };
+  const bAll = $("#btnCopyAll");
+  if (bAll) {
+    bAll.onclick = () => copyBatch("all");
+    $("#btnCopyConfirmed").onclick = () => copyBatch("confirmed");
+    $("#btnCopyType").onclick = () => {
+      const t = $("#copyType").value;
+      if (!t) return alert("请先选择题型");
+      copyBatch("bytype", t);
+    };
+  }
   loadTaskHistory();
 });
+
+/* 任务完成后刷新题型下拉与状态摘要 */
+async function refreshSummary() {
+  if (!TASK.id) return;
+  try {
+    const s = await api(`/api/task/${TASK.id}/summary`);
+    const sel = $("#copyType");
+    if (sel && s.types) {
+      sel.innerHTML = '<option value="">按题型复制…</option>' +
+        s.types.filter((t) => t.has_answer).map((t) => `<option value="${esc(t.type)}">${esc(t.type)}（${t.has_answer}）</option>`).join("");
+    }
+    $("#copyMeta").textContent = `共 ${s.total} 题 · 有答案 ${s.with_answer} · 已确认 ${s.confirmed}` +
+      (s.conflicts.length ? ` · 冲突题 ${s.conflicts.join(",")}` : "");
+  } catch (e) { /* ignore */ }
+}

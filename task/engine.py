@@ -40,12 +40,28 @@ STATUS_CANCELLED = "cancelled"
 class JobManager:
     """单例式任务管理器（由 web 层持有）。"""
 
-    def __init__(self, conn, analyzer: AnswerAnalyzer) -> None:
+    def __init__(self, conn, analyzer: AnswerAnalyzer,
+                 materials_provider: Callable[[], list[dict]] | None = None) -> None:
         self.conn = conn
         self.analyzer = analyzer
+        self.materials_provider = materials_provider
         self._tasks: dict[str, asyncio.Task] = {}
         self._pause: dict[str, bool] = {}
         self._cancel: dict[str, bool] = {}
+
+    def _context_for(self, q: dict) -> str:
+        """用课程资料检索出的片段作为分析依据（可能为空）。"""
+        if not self.materials_provider:
+            return ""
+        try:
+            from materials.store import build_context
+
+            chunks = self.materials_provider() or []
+            if not chunks:
+                return ""
+            return build_context(chunks, f"{q.get('stem', '')} {q.get('type', '')}")
+        except Exception:
+            return ""
 
     # ---------- 查询 ----------
     def status(self, job_id: str) -> dict | None:
@@ -65,7 +81,7 @@ class JobManager:
 
     # ---------- 生命周期 ----------
     def start(self, questions: list[dict], context: str = "",
-              title: str = "") -> str:
+              title: str = "", mode: str = "assist") -> str:
         if not questions:
             raise ValueError("没有题目可处理")
         job_id = time.strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6]
@@ -76,7 +92,9 @@ class JobManager:
                 "options": q.get("options", []), "suggestion": "", "reasoning": "",
                 "confidence": 0.0, "needs_check": True, "status": "pending",
             })
-        DB.update_job(self.conn, job_id, status=STATUS_RUNNING, stage=STAGE_ANALYZE)
+        if mode not in ("assist", "practice"):
+            mode = "assist"
+        DB.update_job(self.conn, job_id, status=STATUS_RUNNING, stage=STAGE_ANALYZE, mode=mode)
         self._pause[job_id] = False
         self._cancel[job_id] = False
         task = asyncio.create_task(self._run(job_id, questions))
@@ -99,7 +117,9 @@ class JobManager:
                           "options": i["options"]} for i in items]
             self._pause[job_id] = False
             self._cancel[job_id] = False
-            DB.update_job(self.conn, job_id, status=STATUS_RUNNING, stage=STAGE_ANALYZE)
+            if mode not in ("assist", "practice"):
+                mode = "assist"
+            DB.update_job(self.conn, job_id, status=STATUS_RUNNING, stage=STAGE_ANALYZE, mode=mode)
             self._tasks[job_id] = asyncio.create_task(self._run(job_id, questions))
             return
         self._pause[job_id] = False
@@ -178,6 +198,14 @@ class JobManager:
                 res = await self.analyzer.analyze([q], context, verify=False)
                 item = res["items"][0]
                 item["status"] = "done"
+                if context:
+                    # 记录本次分析是否用到了课程资料
+                    used = []
+                    for line in context.splitlines():
+                        if line.startswith("[") and "]" in line:
+                            used.append(line[1:line.index("]")])
+                    if used:
+                        item["verify_note"] = "依据资料：" + "、".join(sorted(set(used))[:3])
                 return item
             except Exception as e:   # 任何异常都算这一题失败，不影响其它题
                 last_err = f"{type(e).__name__}: {e}"
@@ -202,7 +230,7 @@ class JobManager:
                     if self._cancel.get(job_id):
                         DB.update_job(self.conn, job_id, status=STATUS_CANCELLED)
                         return
-                item = await self._analyze_one(q)
+                item = await self._analyze_one(q, context=self._context_for(q))
                 DB.upsert_job_item(self.conn, job_id, item)
                 self._recount(job_id)
 

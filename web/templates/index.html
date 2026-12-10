@@ -23,8 +23,10 @@
       <button class="nav-item" data-tab="questions">④ 题目</button>
       <button class="nav-item" data-tab="task">⑤ 一键处理</button>
       <button class="nav-item" data-tab="analysis">⑥ AI 分析</button>
-      <button class="nav-item" data-tab="logs">⑦ 日志</button>
-      <button class="nav-item" data-tab="settings">⑧ 设置</button>
+      <button class="nav-item" data-tab="materials">⑦ 资料库</button>
+      <button class="nav-item" data-tab="mistakes">⑧ 错题本</button>
+      <button class="nav-item" data-tab="logs">⑨ 日志</button>
+      <button class="nav-item" data-tab="settings">⑩ 设置</button>
     </nav>
     <div class="side-foot">
       <div id="sideStatus" class="pill pill-gray">未连接</div>
@@ -64,6 +66,29 @@
           </div>
         </div>
       </div>
+      <div class="card">
+        <h2>选择工作模式</h2>
+        <div class="modecards">
+          <div class="modecard" id="modeAssist" data-mode="assist">
+            <div class="modecard-title">正式作业辅助</div>
+            <div class="modecard-desc">
+              读取题目 → AI 逐题分析 → 二次核验 → 你审核 → 复制答案 / 页面定位。
+              <b>不自动填写、不自动提交。</b>
+            </div>
+            <div class="modecard-tag">适用于学习通计分作业</div>
+          </div>
+          <div class="modecard" id="modePractice" data-mode="practice">
+            <div class="modecard-title">练习题全自动</div>
+            <div class="modecard-desc">
+              自动填写答案 → 自动核对 → 自动评分 → 整理错题。
+              <b>仅限本机练习页或你加入白名单的域名。</b>
+            </div>
+            <div class="modecard-tag warn">学习通域名被硬拦截</div>
+          </div>
+        </div>
+        <div id="modeInfo" class="tiny" style="margin-top:10px"></div>
+      </div>
+
       <div class="card">
         <h2>快捷操作</h2>
         <div class="row">
@@ -135,6 +160,7 @@
             <button id="btnTaskCancel" class="btn ghost small">取消</button>
           </div>
         </div>
+        <div id="modeBanner" class="modebanner"></div>
         <div id="taskBar" class="taskbar">
           <div id="taskFill" class="taskfill"></div>
         </div>
@@ -152,6 +178,27 @@
             <span id="checkMeta" class="tiny"></span>
           </div>
         </div>
+
+        <div class="copytools">
+          <div class="row">
+            <button id="btnCopyAll" class="btn small">复制全部答案</button>
+            <button id="btnCopyConfirmed" class="btn small ghost">复制已确认</button>
+            <select id="copyType" class="input small-select">
+              <option value="">按题型复制…</option>
+            </select>
+            <button id="btnCopyType" class="btn small ghost">复制该题型</button>
+            <span id="copyMeta" class="tiny"></span>
+          </div>
+          <div id="pasteHelper" class="pastehelper">
+            <div class="tiny">当前题 / 已复制内容会显示在这里</div>
+          </div>
+          <div class="row" id="practiceBar" style="margin-top:10px;display:none">
+            <button id="btnPracticeFill" class="btn small primary">自动填写并核对（仅练习模式）</button>
+            <button id="btnOpenPractice" class="btn small ghost">打开本地练习页</button>
+            <span id="practiceMeta" class="tiny"></span>
+          </div>
+        </div>
+
         <div id="reviewList" class="list"></div>
       </div>
       <div class="card">
@@ -174,6 +221,38 @@
         <div id="disclaimer" class="disclaimer"></div>
         <div id="historyBox" class="list" style="margin-bottom:12px"></div>
         <div id="analysisList" class="list"></div>
+      </div>
+    </section>
+
+    <!-- 资料库 -->
+    <section class="tab" id="tab-materials">
+      <div class="card">
+        <div class="card-head">
+          <h2>课程资料</h2>
+          <div class="row">
+            <input id="matPath" class="input" placeholder="文件或文件夹绝对路径，例如 D:\\课件\\操作系统" />
+            <button id="btnMatImport" class="btn small">导入</button>
+            <button id="btnMatRefresh" class="btn ghost small">刷新</button>
+          </div>
+        </div>
+        <div class="tiny" style="margin-bottom:10px">
+          支持 PDF / DOCX / PPTX / TXT / MD。导入后，一键分析会优先检索这些资料作为依据，并在结果里标注来源。
+        </div>
+        <div id="matList" class="list"></div>
+      </div>
+    </section>
+
+    <!-- 错题本 -->
+    <section class="tab" id="tab-mistakes">
+      <div class="card">
+        <div class="card-head">
+          <h2>错题本</h2>
+          <div class="row">
+            <span id="mistakeStats" class="tiny"></span>
+            <button id="btnMistakeRefresh" class="btn ghost small">刷新</button>
+          </div>
+        </div>
+        <div id="mistakeList" class="list"></div>
       </div>
     </section>
 
@@ -219,5 +298,7 @@
 </div>
 <script src="/static/app.js"></script>
 <script src="/static/task.js"></script>
+<script src="/static/materials.js"></script>
+<script src="/static/mode.js"></script>
 </body>
 </html>

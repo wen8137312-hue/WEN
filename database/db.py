@@ -167,7 +167,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     context TEXT,
     error TEXT,
     created_at INTEGER,
-    updated_at INTEGER
+    updated_at INTEGER,
+    mode TEXT DEFAULT 'assist'
 );
 CREATE TABLE IF NOT EXISTS job_items (
     job_id TEXT NOT NULL,
@@ -189,6 +190,13 @@ CREATE TABLE IF NOT EXISTS job_items (
 
 def ensure_job_tables(conn: sqlite3.Connection) -> None:
     conn.executescript(JOBS_SCHEMA)
+    # 兼容旧数据库：补 mode 列（已存在则忽略）
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()]
+    if "mode" not in cols:
+        try:
+            conn.execute("ALTER TABLE jobs ADD COLUMN mode TEXT DEFAULT 'assist'")
+        except Exception:
+            pass
     conn.commit()
 
 
@@ -262,3 +270,109 @@ def get_job_items(conn: sqlite3.Connection, job_id: str) -> list[dict]:
             d["options"] = []
         out.append(d)
     return out
+
+
+# ==================== 课程资料 / 错题本 ====================
+
+MATERIALS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS materials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    path TEXT,
+    chars INTEGER DEFAULT 0,
+    chunks TEXT,
+    created_at INTEGER,
+    UNIQUE(name, path)
+);
+CREATE TABLE IF NOT EXISTS mistakes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT,
+    idx INTEGER,
+    qtype TEXT,
+    stem TEXT,
+    my_answer TEXT,
+    ai_answer TEXT,
+    knowledge TEXT,
+    note TEXT,
+    created_at INTEGER
+);
+"""
+
+
+def ensure_extra_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(MATERIALS_SCHEMA)
+    conn.commit()
+
+
+def add_material(conn: sqlite3.Connection, name: str, path: str, chunks: list[str]) -> int:
+    ensure_extra_tables(conn)
+    conn.execute(
+        "INSERT INTO materials(name,path,chars,chunks,created_at) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(name,path) DO UPDATE SET chars=excluded.chars, chunks=excluded.chunks, "
+        "created_at=excluded.created_at",
+        (name, path, sum(len(c) for c in chunks), json.dumps(chunks, ensure_ascii=False), now()),
+    )
+    conn.commit()
+    row = conn.execute("SELECT id FROM materials WHERE name=? AND path=?", (name, path)).fetchone()
+    return int(row["id"])
+
+
+def list_materials(conn: sqlite3.Connection) -> list[dict]:
+    ensure_extra_tables(conn)
+    rows = conn.execute(
+        "SELECT id,name,path,chars,created_at FROM materials ORDER BY id DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def all_material_chunks(conn: sqlite3.Connection) -> list[dict]:
+    """返回 [{source, text}]，供检索使用。"""
+    ensure_extra_tables(conn)
+    out: list[dict] = []
+    for row in conn.execute("SELECT name, chunks FROM materials").fetchall():
+        try:
+            chunks = json.loads(row["chunks"] or "[]")
+        except Exception:
+            chunks = []
+        for c in chunks:
+            out.append({"source": row["name"], "text": c})
+    return out
+
+
+def delete_material(conn: sqlite3.Connection, material_id: int) -> bool:
+    ensure_extra_tables(conn)
+    cur = conn.execute("DELETE FROM materials WHERE id=?", (material_id,))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def add_mistake(conn: sqlite3.Connection, job_id: str, idx: int, qtype: str, stem: str,
+                my_answer: str = "", ai_answer: str = "", knowledge: str = "", note: str = "") -> int:
+    ensure_extra_tables(conn)
+    cur = conn.execute(
+        "INSERT INTO mistakes(job_id,idx,qtype,stem,my_answer,ai_answer,knowledge,note,created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (job_id, idx, qtype, stem, my_answer, ai_answer, knowledge, note, now()),
+    )
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def list_mistakes(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
+    ensure_extra_tables(conn)
+    rows = conn.execute("SELECT * FROM mistakes ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_mistake(conn: sqlite3.Connection, mistake_id: int) -> bool:
+    ensure_extra_tables(conn)
+    cur = conn.execute("DELETE FROM mistakes WHERE id=?", (mistake_id,))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def mistake_stats(conn: sqlite3.Connection) -> dict:
+    ensure_extra_tables(conn)
+    rows = conn.execute(
+        "SELECT qtype, COUNT(*) AS n FROM mistakes GROUP BY qtype ORDER BY n DESC").fetchall()
+    total = conn.execute("SELECT COUNT(*) AS n FROM mistakes").fetchone()["n"]
+    return {"total": total, "by_type": [dict(r) for r in rows]}

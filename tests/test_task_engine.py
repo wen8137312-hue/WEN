@@ -96,7 +96,7 @@ def test_job_lifecycle(conn):
             await asyncio.sleep(0.05)
         return job_id, mgr.status(job_id)
 
-    job_id, st = asyncio.get_event_loop().run_until_complete(run())
+    job_id, st = asyncio.run(run())
     assert st["status"] == STATUS_DONE
     assert st["total"] == 3
     assert len(st["items"]) == 3
@@ -116,7 +116,7 @@ def test_job_partial_failure(conn):
             await asyncio.sleep(0.05)
         return mgr.status(job_id)
 
-    st = asyncio.get_event_loop().run_until_complete(run())
+    st = asyncio.run(run())
     failed = [i for i in st["items"] if i["status"] == "failed"]
     done = [i for i in st["items"] if i["status"] in ("done", "confirmed")]
     assert len(failed) == 1 and failed[0]["idx"] == 2
@@ -134,7 +134,7 @@ def test_update_item_and_confirm(conn):
             await asyncio.sleep(0.05)
         return job_id
 
-    job_id = asyncio.get_event_loop().run_until_complete(run())
+    job_id = asyncio.run(run())
     item = mgr.update_item(job_id, 1, answer="B")
     assert item["answer"] == "B"
     n = mgr.confirm_all(job_id)
@@ -152,5 +152,5 @@ def test_cancel_job(conn):
         await asyncio.sleep(0.15)
         return job_id, mgr.status(job_id)
 
-    job_id, st = asyncio.get_event_loop().run_until_complete(run())
+    job_id, st = asyncio.run(run())
     assert st["status"] in (STATUS_CANCELLED, "cancelled")
