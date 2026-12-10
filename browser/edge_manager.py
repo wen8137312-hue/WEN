@@ -42,8 +42,14 @@ def port_open(port: int = 9222, host: str = "127.0.0.1", timeout: float = 1.0) -
 
 
 def cdp_version(cdp_url: str = "http://127.0.0.1:9222", timeout: float = 2.0) -> dict | None:
+    """读取 CDP 版本信息。
+
+    注意：必须绕过系统代理 —— 代理开启时 urllib 会把 127.0.0.1 的请求也转发出去，
+    导致明明连上了却报“CDP 无响应”。
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(cdp_url.rstrip("/") + "/json/version", timeout=timeout) as r:
+        with opener.open(cdp_url.rstrip("/") + "/json/version", timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", "ignore"))
     except Exception:
         return None

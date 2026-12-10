@@ -110,6 +110,36 @@ async def api_connect():
         raise HTTPException(400, str(e))
 
 
+@app.post("/api/browser/reconnect")
+async def api_reconnect():
+    try:
+        await S.controller.close()
+        S.controller = BrowserController(S.settings.cdp_url)
+        S.adapter = ChaoxingAdapter(S.controller)
+        await S.controller.connect()
+        p = await S.controller.page()
+        log(f"已重新连接浏览器：{p.url}")
+        return {"ok": True, "url": p.url, "title": await p.title(),
+                "tabs": await S.controller.tabs()}
+    except BrowserError as e:
+        log(str(e), "error")
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/browser/stop")
+async def api_stop():
+    """断开与浏览器的连接（不会关闭你的 Edge 窗口）。"""
+    try:
+        await S.controller.close()
+        S.controller = BrowserController(S.settings.cdp_url)
+        S.adapter = ChaoxingAdapter(S.controller)
+        S.last_questions = {}
+        log("已断开浏览器连接")
+        return {"ok": True, "connected": False, "hint": "连接已断开，Edge 窗口保持打开"}
+    except Exception as e:
+        raise HTTPException(500, f"断开失败：{e}")
+
+
 class ActionIn(BaseModel):
     type: str
     selector: str | None = None
@@ -213,6 +243,15 @@ async def api_cx_courses(goto: bool = True):
         log(f"采集课程 {len(courses)} 门")
         return {"count": len(courses), "courses": courses,
                 "need_login": state.get("need_login", False), "hint": state.get("hint", "")}
+    except BrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/chaoxing/chapters")
+async def api_cx_chapters():
+    try:
+        items = await S.adapter.get_chapters()
+        return {"count": len(items), "items": items}
     except BrowserError as e:
         raise HTTPException(400, str(e))
 

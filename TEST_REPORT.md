@@ -1,48 +1,86 @@
 # TEST_REPORT · StudyMate
 
-执行时间：2026-12-10
-环境：Windows 11 · Python 3.12.14 · Edge 158.0.4370.61 · Playwright 1.49（connect_over_cdp）
+执行时间：2026-12-10（Windows 交付版）
+环境：Windows 11 · Python 3.12.14 · venv `.venv` · Edge 158.0.4370.61
 
 ---
 
 ## 一、总览
 
-| 测试集 | 结果 | 说明 |
+| # | 测试 | 结果 |
 |---|---|---|
-| 单元测试（pytest） | ✅ 24 passed | 解析 / 数据库 / AI 规整 |
-| 语法编译（compileall） | ✅ 通过 | 全部 .py |
-| MCP 协议端到端 | ✅ 6/6 | 握手 / 列表 / 真实调用 / 参数校验 / 未知工具 / 关闭 |
-| MCP 10 工具审计 | ✅ 10/10 符合预期 | 含 2 个刻意的失败用例 |
-| 面板 ↔ 浏览器联调 | ✅ 8/8 | 真实 HTTP + 真实 Edge |
-| 真实学习通页面提取 | ⛔ BLOCKED | 未登录，见 extraction_report.md |
+| 1 | 依赖安装（venv） | ✅ 通过 |
+| 2 | Python 语法检查 | ✅ 通过 |
+| 3 | 单元测试 | ✅ 24 passed |
+| 4 | 数据库读写 | ✅ 通过（6 张表） |
+| 5 | Playwright 连接 Edge | ✅ 通过（CDP 9222） |
+| 6 | FastAPI 启动 | ✅ 通过（8760） |
+| 7 | API 接口联调 | ✅ 8/8 |
+| 8 | MCP 协议端到端 | ✅ 7 项 |
+| 9 | 10 个 MCP 工具审计 | ✅ 10/10 |
+| 10 | AI 接口真实调用 | ⛔ 未验证（无有效 Key） |
+| 11 | 前端页面 | ✅ 通过（3 张真实截图） |
+| 12 | install / start / stop 脚本 | ✅ 实机跑通 |
+| 13 | 真实学习通题目提取 | ⛔ 未验证（未登录） |
 
 ---
 
-## 二、单元测试
+## 二、详细结果
+
+### 1. 依赖与语法
 
 ```
-$ python -m pytest tests -q
+python scripts/check_deps.py
+playwright OK / fastapi 0.115.6 / uvicorn 0.32.1 / httpx 0.28.1
+jinja2 3.1.4 / pytest 8.3.4 / pydantic 2.14.4
+
+python -m compileall -q ...
+exit=0
+```
+
+### 2. 单元测试
+
+```
+$ .venv\Scripts\python.exe -m pytest tests -q
 ........................                                                 [100%]
-24 passed in 0.35s
+24 passed in 0.31s
 ```
 
-覆盖点：
+### 3. 数据库
 
-- `test_parser.py`（7）：课程、作业（状态/截止）、单选、填空、页面类型、域名判断、payload
-- `test_parser_strict.py`（6）：登录页 0 假题、单关键词不判定、真实作业 2 题、同题干去重、junk 检测
-- `test_database.py`（3）：课程 upsert 不重复、作业关联课程、题目 JSON 往返、分析置信度、日志倒序
-- `test_ai.py`（8）：提示词包含题干与选项、JSON 抽取（纯/围栏/噪音）、非法输入报错、缺题补位、置信度裁剪、dict 包装
-
----
-
-## 三、MCP 协议端到端
+`scripts/setup_check.py --fix-db` 输出：
 
 ```
-$ python scripts/mcp_smoke.py
+[ OK ] SQLite 数据库 —— ...\data\studymate.db（6 张表）
+```
+
+### 4. 浏览器连接
+
+```
+[ OK ] Microsoft Edge —— C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+[ OK ] 调试端口 9222 —— 已开放（可以直接连接）
+api/status → connected=True, version=Edg/158.0.4370.61, tips=[]
+```
+
+### 5. 面板接口
+
+```
+[OK] health        200 {'ok': True, 'service': 'StudyMate', 'version': '0.1.0'}
+[OK] status        connected=True cdp=True
+[OK] action.goto   200 超星慕课
+[OK] page          title='超星慕课' elements=14
+[OK] screenshot    200 170KB jpeg=True
+[OK] chaoxing.state kind=unknown need_login=True
+[OK] chaoxing.extract count=0
+[OK] logs          9 条
+== 8/8 通过 ==
+```
+
+### 6. MCP
+
+```
 [OK] initialize -> {'name': 'studymate', 'version': '0.1.0'}
-[OK] tools/list -> browser_status, browser_get_page, browser_screenshot, browser_click,
-                   browser_scroll, chaoxing_get_courses, chaoxing_get_assignments,
-                   chaoxing_get_assignment_detail, chaoxing_extract_questions, ai_analyze_questions
+[OK] tools/list -> 10 个工具
 [OK] browser_status -> edge_found=True connected=True tabs=1
 [OK] browser_get_page -> title='超星慕课' elements=9
 [OK] 空选择器被拒绝 -> 参数 selector 必填且必须是非空字符串
@@ -50,76 +88,94 @@ $ python scripts/mcp_smoke.py
 [OK] shutdown
 ```
 
----
-
-## 四、10 个 MCP 工具真实调用
+### 7. 10 个工具审计
 
 ```
-$ python scripts/mcp_tools_audit.py
-OK  browser_status                    2927ms  edge_found=true, connected=true
-OK  browser_get_page                  1110ms  title=超星慕课, elements=19
-OK  browser_screenshot                 117ms  jpeg base64
-OK  browser_scroll                     207ms  scrolled 300
-ERR browser_click                    10014ms  TimeoutError（选择器不存在，预期）
-OK  chaoxing_get_courses              3417ms  count=0, need_login=true（未登录，如实返回）
-OK  chaoxing_get_assignments             6ms  count=0
-OK  chaoxing_get_assignment_detail    3214ms  超星慕课
-OK  chaoxing_extract_questions          16ms  count=0, page_kind=unknown
-ERR ai_analyze_questions                 0ms  ToolError：还没有题目（预期）
-
-== 汇总：10/10 符合预期 ==
+OK  browser_status / browser_get_page / browser_screenshot / browser_scroll
+ERR browser_click（不存在选择器，预期失败）
+OK  chaoxing_get_courses（count=0, need_login=true，如实返回）
+OK  chaoxing_get_assignments / chaoxing_get_assignment_detail / chaoxing_extract_questions
+ERR ai_analyze_questions（无题目时拒绝，预期）
+== 10/10 符合预期 ==
 ```
 
-判定标准：**期望成功**的工具必须 `ok=true`；**期望失败**的工具（不存在的选择器、无题目）必须 `ok=false` 且带明确错误信息。
+### 8. 脚本实机测试
+
+**install.bat**（真实输出节选）：
+
+```
+[ OK ] using existing venv .venv
+[ OK ] venv Python 3.12.14
+[ OK ] dependencies installed
+[ OK ] playwright ready (uses local Edge, no browser download)
+[ OK ] Python 依赖 —— playwright / fastapi / uvicorn / httpx / jinja2 均已安装
+[ OK ] SQLite 数据库 —— 6 张表
+```
+
+**start.bat**：
+
+```
+[ OK ] 端口空闲 → 启动 → 浏览器自动打开 http://127.0.0.1:8760
+api/status → connected=True, version=Edg/158.0.4370.61
+```
+
+**stop.bat**：
+
+```
+[ OK ] 已停止 控制面板：python (PID 12904)
+[ OK ] 无残留 MCP Server
+[ OK ] StudyMate 服务已全部停止
+（停止后端口 8760 → False）
+```
+
+### 9. 前端
+
+`scripts/capture_docs.py` 真实抓图（1440×900）：
+
+```
+panel_home.png      215 KB
+panel_settings.png   66 KB
+panel_logs.png       32 KB
+```
+
+首页显示：Edge 已安装 / 运行中 / 端口 9222 已开放 / 版本 Edg/158.0.4370.61 / 已连接 / 当前页「超星慕课」+ 实时截图。
 
 ---
 
-## 五、面板 ↔ 浏览器联调（真实 HTTP + 真实 Edge）
+## 三、未验证项及原因
 
-```
-$ python scripts/panel_integration.py
-[OK] health        200 {'ok': True, 'service': 'StudyMate', 'version': '0.1.0'}
-[OK] status        connected=True cdp=True
-[OK] action.goto   200 超星慕课
-[OK] page          title='超星慕课' elements=14
-[OK] screenshot    200 170739B jpeg=True
-[OK] chaoxing.state kind=unknown need_login=True
-[OK] chaoxing.extract count=0
-[OK] logs          5 条
-== 8/8 通过 ==
-```
-
-新增接口单独验证：`/api/tabs` 200、`/api/history` 200、`/api/export?kind=questions` 200。
-
----
-
-## 六、不能运行的测试（明确说明）
-
-| 测试 | 为什么不能跑 |
-|---|---|
-| 真实课程/作业/题目提取断言 | 调试 Edge 无学习通登录态；访问 `/visit/interaction` 被 302 到 `passport2.chaoxing.com/login`。按你的要求，登录由你本人完成，我不接触账号密码，也不做登录自动化。 |
-| 真实作业页点击/填表 | 需在真实作业页操作，有误触提交风险；且未登录无法进入。 |
-| 图片题 / 富文本 / iframe 题目识别 | 需真实页面样本，当前只有登录页样本。 |
-
-**没有把上述任何一项记为“通过”。**
-
----
-
-## 七、已知环境依赖问题
-
-| 现象 | 原因 | 处理 |
+| 项 | 状态 | 原因 |
 |---|---|---|
-| 脚本退出时 `RuntimeError: Event loop is closed` | Playwright 与 Proactor 事件循环清理顺序 | 不影响功能；已在脚本里加 `ctrl.close()` |
-| 面板 502 | 系统代理转发 127.0.0.1 | 代理设置里排除 `127.0.0.1;localhost`，或给脚本设 `NO_PROXY` |
-| `pip install` 清华源失败 | 该镜像当前不可用 | 用官方源 |
+| AI 真实调用 | ⛔ 未验证 | 本机没有有效 API Key；未伪造成功响应 |
+| 真实课程/作业/题目提取 | ⛔ 未验证 | 调试 Edge 未登录，`need_login=true` |
+| 真实题型识别率 | ⛔ 未验证 | 无真实作业页样本 |
+| 图片题 / 富文本 | 未实现 | 需要真实样本才能定规则 |
+
+> 说明：`chaoxing_extract_questions` 在登录页返回 `count=0` 且带 `page_kind`，属于**正确行为**，不是失败；但没有真实数据，就不能标记"通过"。
 
 ---
 
-## 八、下一轮测试计划（需你配合）
+## 四、修复过程中遇到的问题（本轮）
 
-1. 你登录学习通并打开一次作业详情页。
-2. 我执行 `python scripts/calibrate.py`：
-   - 读页面“共 N 题” → 与提取数对比；
-   - 保存 `data/calibration.html` 与 `data/questions_last.json`；
-   - 按真实 DOM 修 `chaoxing/parser.py` 选择器，直到数量一致。
-3. 把结果写入 `extraction_report.md`（覆盖 BLOCKED 状态）。
+| 问题 | 现象 | 修复 |
+|---|---|---|
+| app.py 语法损坏 | `unexpected indent` | 补回函数定义 + `compile()` 校验 |
+| bat 中文乱码 | `'oProfile' is not recognized` | 批处理改 ASCII |
+| ps1 中文乱码 | 输出乱码 | UTF-8 BOM |
+| wmic 不存在 | 清理 MCP 失败 | 改用 Get-CimInstance |
+| Store 假 python | 版本号为空 | 复用 venv / 探测真 python / 指引关闭别名 |
+| CDP 版本被代理劫持 | "CDP 无响应" | `ProxyHandler({})` |
+| Python 输出乱码 | cmd GBK | `sys.stdout.reconfigure` |
+
+---
+
+## 五、如何复现测试
+
+```bat
+.venv\Scripts\python.exe -m pytest tests -q
+.venv\Scripts\python.exe scripts\setup_check.py
+.venv\Scripts\python.exe scripts\mcp_smoke.py
+.venv\Scripts\python.exe scripts\mcp_tools_audit.py
+:: 面板需先启动
+.venv\Scripts\python.exe scripts\panel_integration.py
+```

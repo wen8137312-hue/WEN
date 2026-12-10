@@ -11,6 +11,34 @@ CONFIG_DIR = BASE_DIR / "config"
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 DATA_DIR = BASE_DIR / "data"
 DB_FILE = DATA_DIR / "studymate.db"
+ENV_FILE = BASE_DIR / ".env"
+
+
+def load_env_file(path: Path = ENV_FILE) -> int:
+    """读取项目根目录的 .env（不覆盖已有环境变量）。返回加载的条目数。
+
+    只支持 KEY=VALUE 与 # 注释，避免引入额外依赖。
+    """
+    if not path.exists():
+        return 0
+    n = 0
+    try:
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+                n += 1
+    except Exception:
+        return n
+    return n
+
+
+load_env_file()
 
 
 @dataclass

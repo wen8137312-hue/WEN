@@ -1,115 +1,119 @@
 # PROJECT_STATUS · StudyMate
 
-版本：0.2.0（第二阶段进行中）
+版本：0.3.0（Windows 交付版）
 更新时间：2026-12-10
-项目路径：`C:\Users\浪伊\Desktop\StudyMate`
+仓库：https://github.com/wen8137312-hue/WEN
 
 ---
 
-## 一、当前状态一句话
+## 一、当前状态
 
-**代码与自动化测试全部通过，真实学习通链路卡在“未登录”这一步**，等待你本人登录后即可完成真实题目提取校准。
-
-| 阶段 | 状态 |
+| 项目 | 状态 |
 |---|---|
-| 第一阶段：项目搭建、模块实现、面板、MCP | ✅ 完成 |
-| 第二阶段：真实环境联调 | 🟡 进行中（浏览器链路已验证，学习通内容读取被登录阻断） |
+| 代码与本地测试 | ✅ 全部通过（24 单测 / 8 面板接口 / 10 个 MCP 工具 / MCP 端到端） |
+| Windows 一键安装启动 | ✅ install.bat / start.bat / stop.bat 均实机跑通 |
+| 真实学习通课程/作业/题目提取 | ⛔ **未验证**（调试 Edge 未登录，见第五节） |
+| AI 分析真实调用 | ⛔ **未验证**（本机无有效 API Key） |
 
 ---
 
-## 二、本轮（第二阶段）实际做的事
+## 二、本轮（交付体验）新增与修复
 
-### 2.1 代码修复与增强
+### 新增
 
-| 改动 | 文件 | 为什么 |
-|---|---|---|
-| 消除登录页假题目 | `chaoxing/parser.py` | 真实登录页被误报 2 道题（JS 代码被当题干） |
-| 新增 `strict` 严格模式 + 题干去重 | `chaoxing/parser.py` | 只在判定为作业页时才解析，避免误报 |
-| 新增 `count_hint()` 读“共 N 题” | `chaoxing/parser.py` | 用于对比“页面有多少题”和“提取到多少题” |
-| iframe 深度提取 | `chaoxing/adapter.py` | 学习通作业常把题目放在 iframe |
-| 提取结果带 `expected/match/gap` | `chaoxing/adapter.py` | 让“漏题”可见，而不是静默少给 |
-| 新增 `tabs()` / `wait_ready()` | `browser/browser_controller.py` | 列标签页；读 DOM 前等动态内容就绪 |
-| 工具统一返回 `{ok,tool,data\|error}` | `mcp_server/tools.py` | 结构统一、参数校验、错误可读 |
-| AI 二次核对 `verify()` | `ai/answer_analyzer.py` | 对低置信度题再问一遍，可更正结论 |
-| 新增 `/api/tabs` `/api/history` `/api/export` | `web/app.py` | 标签页、历史记录、导出 JSON |
-| 面板加导出/历史按钮 | `web/templates/index.html` `static/app.js` | 对应上一条 |
-
-### 2.2 新增诊断与校准脚本
-
-| 脚本 | 用途 |
+| 文件 | 作用 |
 |---|---|
-| `scripts/diag_real.py` | 打印真实页面状态 + 解析数量 + 枚举 iframe + 可选保存 HTML |
-| `scripts/calibrate.py` | 真实作业页校准：页面题数 vs 提取数，保存 calibration.html |
-| `scripts/panel_integration.py` | 面板 8 个接口端到端 |
-| `scripts/mcp_tools_audit.py` | 10 个 MCP 工具逐项审计（含负例） |
+| `install.bat` | 检查 Python（跳过 Store 假 python）→ 建 `.venv` → 装依赖 → 自检 |
+| `start.bat` | 选择 `.venv` 解释器、检查依赖与端口 → 启动面板并自动开浏览器 |
+| `stop.bat` + `scripts/stop_services.ps1` | 按端口停止面板、按命令行清理 MCP 进程，确认端口释放 |
+| `scripts/setup_check.py` | 首次配置向导：Python/依赖/Edge/密钥/数据库/端口/profile 七项自检 |
+| `.env.example` | 环境变量模板；`.env` 已加入 `.gitignore` |
+| `scripts/capture_docs.py` | 自动抓取面板截图供 README 使用 |
+| `docs/screenshots/*.png` | README 配图（首页 / 设置 / 日志） |
+| `/api/chaoxing/chapters` | 章节解析接口；`parser.parse_chapters` |
+| `/api/browser/stop`、`/api/browser/reconnect` | 面板可停止 / 重连浏览器 |
+| `main.py setup` | 命令行自检入口；`web` 模式自动开浏览器（`--no-browser` 可关） |
+
+### 修复的真实问题
+
+| # | 问题 | 表现 | 处理 |
+|---|---|---|---|
+| 1 | **`web/app.py` 语法坏掉** | 我上轮误删函数定义行，`unexpected indent` | 补回 `api_cx_assignments` 定义，加 `compile()` 校验 |
+| 2 | **`.bat` 中文导致解析失败** | `'oProfile' is not recognized`、`'ten' is not recognized` | 批处理改为纯 ASCII；中文输出交给 Python |
+| 3 | **`.ps1` 中文乱码** | Windows PowerShell 5.1 按 ANSI 读 UTF-8 | 统一保存为 UTF-8 **BOM** |
+| 4 | **`wmic` 在 Win11 已移除** | stop.bat 清理 MCP 失败 | 改用 `Get-CimInstance Win32_Process` |
+| 5 | **`python` 指向 Microsoft Store 空壳** | install.bat 检测到的版本为空 | 优先复用已有 `.venv`；否则用 `py -3`/真实 python 探测，并给出关闭应用别名的指引 |
+| 6 | **CDP 版本检查被系统代理劫持** | 面板显示"CDP 无响应"、版本为"—"，但实际已连接 | `cdp_version()` 显式 `ProxyHandler({})` |
+| 7 | **setup_check 中文乱码** | cmd 用 GBK 解码 Python 的 UTF-8 | `sys.stdout.reconfigure(encoding="utf-8")` |
 
 ---
 
-## 三、测试结果（本轮实测）
+## 三、Windows 用户路径（已实机验证）
 
 ```
-pytest tests -q            → 24 passed
-compileall                 → 通过
-mcp_smoke.py               → 6/6 OK（含参数校验、未知工具拒绝）
-mcp_tools_audit.py         → 10/10 符合预期
-panel_integration.py       → 8/8 通过
+双击 install.bat
+  → [ OK ] using existing venv .venv
+  → [ OK ] dependencies installed
+  → [ OK ] playwright ready (uses local Edge, no browser download)
+  → 环境自检 7 项
+双击 start.bat
+  → [ OK ] 端口空闲 → 启动 → 浏览器自动打开面板
+双击 stop.bat
+  → [ OK ] 已停止 控制面板：python (PID xxxx)
+  → [ OK ] StudyMate 服务已全部停止
 ```
 
-详见 `TEST_REPORT.md`。
+`install.bat` 输出实测见 `TEST_REPORT.md`。
 
 ---
 
-## 四、真实环境联调结果
+## 四、测试结果（本轮真实输出）
 
-| 检查项 | 结果 | 证据 |
+```
+pytest tests -q                → 24 passed in 0.31s
+compileall                     → exit 0
+mcp_smoke.py                   → 7 项全 OK
+panel_integration.py           → 8/8 通过
+mcp_tools_audit.py             → 10/10 符合预期
+setup_check.py                 → 4 OK / 4 WARN（WARN 均为可选配置）
+install.bat / start.bat / stop.bat → 全部实机跑通
+```
+
+---
+
+## 五、未验证 / 未完成（如实记录）
+
+| 项 | 状态 | 原因 |
 |---|---|---|
-| Edge 是否安装 | ✅ | `msedge.exe` 158.0.4370.61 |
-| 调试端口 | ✅ | 9222 开放，`/json/version` 正常 |
-| CDP 连接 | ✅ | `connect_over_cdp` 成功 |
-| 当前标签页 | ✅ | 1 个：`mooc1.chaoxing.com` |
-| 页面标题/URL | ✅ | 超星慕课 / https://mooc1.chaoxing.com/ |
-| 正文 + DOM 元素 | ✅ | 19 个元素，含选择器与坐标 |
-| 截图 | ✅ | 170 KB JPEG |
-| 滚动 | ✅ | `scrolled 300` |
-| 点击 | ✅（负例） | 不存在的选择器 → 10s 超时并返回明确错误 |
-| 动态加载等待 | ✅ 实现 | `wait_ready()` 先等 networkidle，超时退化 |
-| 断线提示 | ✅ | `ECONNREFUSED 9222` → 提示先启动调试 Edge |
-| 不影响日常浏览器 | ✅ | 独立 `edge_profile/`，不动用户日常配置 |
-| **真实课程列表** | ⛔ 未验证 | 未登录，302 到登录页 |
-| **真实作业列表** | ⛔ 未验证 | 同上 |
-| **真实题目提取** | ⛔ 未验证 | 同上，见 `extraction_report.md` |
+| 真实课程 / 章节 / 作业列表 | ⛔ 未验证 | 调试 Edge 未登录学习通，课程页 302 到登录页 |
+| 真实作业页题目提取 | ⛔ 未验证 | 同上；见 `extraction_report.md` |
+| 单选/多选/判断/填空/简答 真实识别率 | ⛔ 未验证 | 需要真实作业页样本 |
+| iframe / 富文本 / 图片题 | 部分实现 | iframe 已做深度提取；富文本与图片题未实现 |
+| DeepSeek AI 真实调用 | ⛔ 未验证 | 本机未配置有效 API Key（真实调用会返回 401，未伪造成功） |
+| 自动作答 / 自动提交 | **不实现** | 代做代考，超出定位 |
+| 验证码 / 登录自动化 | **不实现** | 安全红线 |
+| 打包 exe | 未做 | 依赖本机 Edge，脚本方式更稳 |
 
 ---
 
-## 五、安全与合规
+## 六、下一步（需要你配合）
 
-- 不保存账号密码；登录由本人在浏览器完成。
-- 不绕过验证码、不破解权限、不伪造提交。
-- 不自动作答、不自动提交。
-- 密钥优先环境变量；`public_settings()` 输出 `***`；日志不含密钥。
-- 调试浏览器使用独立 profile。
-- 新增：工具层参数校验，空选择器/未知工具直接拒绝（已测试）。
+1. **登录**：`start.bat` → 面板点「启动调试浏览器」→ 在弹出的 Edge 里登录学习通。
+2. 打开一次任意**作业详情页**。
+3. 运行：
 
----
-
-## 六、需要你做的事（唯一阻塞点）
-
-1. 看那个已经打开的 Edge 窗口（标题 `超星慕课`），**登录学习通**（扫码或账号）。
-2. 登录后随便打开一次**作业详情页**。
-3. 告诉我「好了」，我执行：
-
-```
-python scripts/calibrate.py
+```bat
+.venv\Scripts\python.exe scripts\calibrate.py
 ```
 
-然后我会用真实 DOM 修选择器，把 `extraction_report.md` 的空表填满，并重新打包 zip。
+它会读页面「共 N 题」，与提取数对比，并保存 `data/calibration.html` 供我按真实 DOM 调选择器。
+
+4. **配置 AI**（可选）：`copy .env.example .env` → 填 `DEEPSEEK_API_KEY`。
 
 ---
 
-## 七、下一轮待办
+## 七、安全状态
 
-1. 用真实作业页校准题目容器/选项/图片题规则（阻塞中）。
-2. 图片题支持：提取 `img[src]` 写入 `stem_images`。
-3. 作业列表页真实 URL 结构确认（不同学校入口不同）。
-4. 面板增加“题目 ↔ 页面元素”高亮联动。
-5. 若需要，再做 PyInstaller 便携打包。
+- 仓库与提交内容已扫描：无 `sk-` 真实密钥、无手机号/学号/邮箱、无 Cookie、无 `edge_profile`、无 `settings.json`、无 `.env`。
+- `.env` 与 `config/settings.json` 均在 `.gitignore` 中，仓库只保留 `.env.example` 与 `settings.example.json`。
+- 面板仅监听 `127.0.0.1`。

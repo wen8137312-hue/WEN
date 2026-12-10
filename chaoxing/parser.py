@@ -318,6 +318,34 @@ COUNT_PATTERNS = (
 )
 
 
+CHAPTER_HREF_RE = re.compile(r"(/mycourse/|/chapter/|/knowledge/|chapterId=)", re.I)
+CHAPTER_TITLE_RE = re.compile(r"^(第[一二三四五六七八九十百0-9]+[章节]|Chapter\s*\d+|\d+(\.\d+)+)", re.I)
+
+
+def parse_chapters(html: str) -> list[dict[str, Any]]:
+    """解析课程目录里的章节（尽力而为：学习通目录结构各校不同）。
+
+    识别依据：链接指向 /mycourse/ 或 /chapter/，或文本形如“第一章 …”。
+    """
+    root = parse_html(html)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for a in root.find_all("a"):
+        href = a.attrs.get("href", "")
+        title = a.clean_text() or a.attrs.get("title", "")
+        if not title or len(title) < 2 or len(title) > 120:
+            continue
+        hit = bool(CHAPTER_HREF_RE.search(href)) or bool(CHAPTER_TITLE_RE.match(title))
+        if not hit:
+            continue
+        key = f"{title}|{href}"
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"title": title, "href": href})
+    return out
+
+
 def count_hint(html: str) -> int | None:
     """从页面文字里猜“总题数”，用于和提取结果对比（学习通常显示“共 20 题”）。"""
     text = re.sub(r"<[^>]+>", " ", html or "")

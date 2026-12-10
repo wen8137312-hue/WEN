@@ -67,6 +67,13 @@ class ChaoxingAdapter:
             self._log(f"未解析到课程，当前页类型 {st['page_kind']}")
         return courses
 
+    # ---------- 章节 ----------
+    async def get_chapters(self) -> list[dict]:
+        html = await self.c.html()
+        items = P.parse_chapters(html)
+        self._log(f"解析到章节 {len(items)} 条")
+        return items
+
     # ---------- 作业 ----------
     async def get_assignments(self, url: str | None = None) -> list[dict]:
         if url:

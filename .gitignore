@@ -12,6 +12,11 @@ data/
 # ===== 含密钥的本地配置（只提交 settings.example.json）=====
 config/settings.json
 
+# ===== 环境变量文件（只提交 .env.example）=====
+.env
+.env.*
+!.env.example
+
 # ===== Python =====
 __pycache__/
 *.py[cod]
@@ -47,11 +52,13 @@ temp/
 # ===== 抓取的页面与截图（可能含个人信息）=====
 data/calibration.html
 data/questions_*.json
-screenshots/
+/screenshots/
 *.png
 *.jpg
 *.jpeg
 !web/static/**/*.png
+!docs/screenshots/
+!docs/screenshots/*.png
 
 # ===== 系统文件 =====
 Thumbs.db
